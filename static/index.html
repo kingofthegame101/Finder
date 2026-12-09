@@ -24,7 +24,10 @@
       <nav class="topbar-actions" aria-label="Main navigation">
         <button id="tab-search" class="nav-btn active" type="button" data-i18n="navSearch">Search</button>
         <button id="tab-saved" class="nav-btn" type="button">
-          <span data-i18n="navSaved">Saved List</span> <span id="saved-count-badge" class="count-badge">0</span>
+          <span data-i18n="navSaved">Saved</span> <span id="saved-count-badge" class="count-badge">0</span>
+        </button>
+        <button id="tab-inquiries" class="nav-btn" type="button">
+          <span data-i18n="navInquiries">Inquiries</span> <span id="inq-count-badge" class="count-badge">0</span>
         </button>
         <button id="btn-lang" class="lang-btn" type="button" aria-label="Switch language / 切换语言">中文</button>
         <button id="btn-text-size" class="text-size-btn" type="button">A+</button>
@@ -36,7 +39,6 @@
     <!-- ==================== SEARCH VIEW ==================== -->
     <section id="view-search">
       <div class="search-panel card">
-        <!-- What are we searching for? -->
         <div class="type-toggle" role="tablist" aria-label="Search type">
           <button id="type-parts" type="button" class="type-btn active" role="tab" aria-selected="true">
             <span class="type-icon" aria-hidden="true">🔩</span>
@@ -65,6 +67,16 @@
               <input id="input-requirements" type="text" class="text-input" autocomplete="off" enterkeyhint="search" />
               <div id="req-preview-chips" class="chip-row" aria-live="polite"></div>
             </div>
+
+            <!-- Step 3: Country-oriented search selector -->
+            <div class="field-group">
+              <label class="field-label">
+                <span class="step-num">3</span> <span data-i18n="labelCountry">Target country / region</span>
+                <span class="label-hint" data-i18n="countryHint">(switches regional search &amp; language)</span>
+              </label>
+              <div id="country-pills" class="country-pills" role="radiogroup" aria-label="Target country"></div>
+              <div id="capability-badges" class="chip-row"></div>
+            </div>
           </div>
 
           <div class="action-bar">
@@ -76,13 +88,6 @@
           <details class="more-options">
             <summary data-i18n="moreOptions">More options</summary>
             <div class="options-row">
-              <div class="option-item">
-                <label for="select-region" data-i18n="labelRegion">Search websites in:</label>
-                <select id="select-region" class="select-input">
-                  <option value="global" data-i18n="regionGlobal">English / Global</option>
-                  <option value="cn" data-i18n="regionCn">Chinese websites</option>
-                </select>
-              </div>
               <div class="option-item">
                 <label for="select-supplier" data-i18n="labelSource">Website source:</label>
                 <select id="select-supplier" class="select-input"></select>
@@ -128,6 +133,12 @@
       <div id="notice-banner" class="notice-banner hidden" role="alert"></div>
 
       <div id="results-section" class="hidden">
+        <!-- Direct marketplace deep-search bar (never generic homepages) -->
+        <div id="direct-jump-bar" class="card direct-jump-bar hidden">
+          <span class="examples-label" data-i18n="directJumpLabel">Direct search on marketplaces:</span>
+          <div id="direct-jump-links" class="recent-list"></div>
+        </div>
+
         <div class="results-toolbar card">
           <div class="results-summary">
             <strong id="results-count-text"></strong>
@@ -156,18 +167,18 @@
         <div class="steps-grid">
           <div class="step-box">
             <div class="step-icon">1</div>
-            <h3 data-i18n="step1Title">Type what you need</h3>
-            <p data-i18n="step1Text">Choose Machine Parts or Used Machines, then type the name and any details (size, colours, year...).</p>
+            <h3 data-i18n="step1Title">Pick country &amp; type machine</h3>
+            <p data-i18n="step1Text"></p>
           </div>
           <div class="step-box">
             <div class="step-icon">2</div>
-            <h3 data-i18n="step2Title">We search the web for you</h3>
-            <p data-i18n="step2Text">The website visits supplier and used-machine sites and pulls out prices, years, and specifications.</p>
+            <h3 data-i18n="step2Title">Direct machine pages</h3>
+            <p data-i18n="step2Text"></p>
           </div>
           <div class="step-box">
             <div class="step-icon">3</div>
-            <h3 data-i18n="step3Title">Save &amp; share</h3>
-            <p data-i18n="step3Text">Save good results with notes, then copy into Google Sheets or download a CSV file.</p>
+            <h3 data-i18n="step3Title">Ask Price Agent &amp; Save</h3>
+            <p data-i18n="step3Text"></p>
           </div>
         </div>
       </div>
@@ -178,7 +189,7 @@
       <div class="card saved-header">
         <div>
           <h2 data-i18n="savedTitle">Saved List</h2>
-          <p class="muted" data-i18n="savedDesc">Items you saved. Add notes, or copy everything into Google Sheets.</p>
+          <p class="muted" data-i18n="savedDesc"></p>
         </div>
         <div class="saved-actions">
           <button id="btn-copy-sheets" type="button" class="btn btn-primary" data-i18n="copySheets">Copy for Google Sheets</button>
@@ -188,11 +199,32 @@
 
       <div id="saved-empty" class="card empty-saved hidden">
         <h3 data-i18n="savedEmptyTitle">Nothing saved yet</h3>
-        <p class="muted" data-i18n="savedEmptyText">Search for something and tap "+ Save" on a result to keep it here.</p>
+        <p class="muted" data-i18n="savedEmptyText"></p>
         <button id="btn-go-search" type="button" class="btn btn-primary" data-i18n="goSearch">Go to Search</button>
       </div>
 
       <div id="saved-list" class="saved-list"></div>
+    </section>
+
+    <!-- ==================== INQUIRIES TRACKER VIEW ==================== -->
+    <section id="view-inquiries" class="hidden">
+      <div class="card saved-header">
+        <div>
+          <h2 data-i18n="inqTitle">Price Inquiries Tracker</h2>
+          <p class="muted" data-i18n="inqDesc"></p>
+        </div>
+        <div class="saved-actions">
+          <button id="btn-copy-inq-sheets" type="button" class="btn btn-primary" data-i18n="copySheets">Copy for Google Sheets</button>
+        </div>
+      </div>
+
+      <div id="inq-empty" class="card empty-saved hidden">
+        <h3 data-i18n="inqEmptyTitle">No price inquiries yet</h3>
+        <p class="muted" data-i18n="inqEmptyText"></p>
+        <button id="btn-inq-go-search" type="button" class="btn btn-primary" data-i18n="goSearch">Go to Search</button>
+      </div>
+
+      <div id="inq-list" class="saved-list"></div>
     </section>
   </main>
 
@@ -226,10 +258,110 @@
         </div>
       </div>
       <div class="modal-footer">
+        <button id="modal-btn-ask" type="button" class="btn btn-accent" data-i18n="askPriceBtn">💬 Ask Price</button>
         <button id="modal-btn-save" type="button" class="btn btn-secondary"></button>
         <button id="modal-btn-copy" type="button" class="btn btn-secondary" data-i18n="copySpecs">Copy details</button>
         <a id="modal-btn-translate" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary hidden" data-i18n="openTranslated">中文翻译打开 ↗</a>
-        <a id="modal-btn-open" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-i18n="openWebsite">Open Website ↗</a>
+        <a id="modal-btn-open" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-i18n="openWebsite">Open Machine Page ↗</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== ASK PRICE AGENT MODAL ==================== -->
+  <div id="agent-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="agent-modal-heading">
+    <div class="modal-box modal-box-wide">
+      <div class="modal-header">
+        <div>
+          <span id="agent-item-supplier" class="supplier-pill"></span>
+          <h2 id="agent-modal-heading" data-i18n="agentModalTitle">💬 Ask Price Agent</h2>
+          <p id="agent-item-title" class="muted agent-sub"></p>
+        </div>
+        <button id="agent-modal-close" type="button" class="btn btn-ghost modal-close-btn" data-i18n="close">✕ Close</button>
+      </div>
+
+      <div class="modal-body">
+        <div id="agent-scanning-bar" class="agent-scan-box hidden">
+          <div class="spinner spinner-sm" aria-hidden="true"></div>
+          <span data-i18n="agentScanning">Scanning seller page for email, phone &amp; WhatsApp...</span>
+        </div>
+
+        <!-- Detected seller contacts -->
+        <div class="agent-contacts-box">
+          <strong data-i18n="agentContactsTitle">Detected Seller Contacts</strong>
+          <div id="agent-contacts-chips" class="chip-row"></div>
+          <p id="agent-contacts-hint" class="muted agent-hint"></p>
+          <div class="agent-field-row">
+            <label for="agent-to-email" data-i18n="agentEmailLabel">Seller Email:</label>
+            <input id="agent-to-email" type="email" class="text-input input-compact" data-i18n-placeholder="agentEmailPlaceholder" />
+          </div>
+        </div>
+
+        <!-- Inquiry options -->
+        <div class="agent-config-grid">
+          <div>
+            <strong class="agent-block-label" data-i18n="agentTopicsTitle">What should the agent ask?</strong>
+            <div class="topic-checks">
+              <label class="check-pill"><input type="checkbox" value="price" checked /> <span data-i18n="topicPrice">Best price</span></label>
+              <label class="check-pill"><input type="checkbox" value="condition" checked /> <span data-i18n="topicCondition">Condition &amp; video</span></label>
+              <label class="check-pill"><input type="checkbox" value="specs" checked /> <span data-i18n="topicSpecs">Year &amp; specs</span></label>
+              <label class="check-pill"><input type="checkbox" value="shipping" checked /> <span data-i18n="topicShipping">Location &amp; shipping</span></label>
+            </div>
+          </div>
+
+          <div class="agent-buyer-grid">
+            <div>
+              <label for="agent-lang" class="agent-small-label" data-i18n="agentLangLabel">Message language:</label>
+              <select id="agent-lang" class="select-input input-compact">
+                <option value="auto" data-i18n="agentLangAuto">Auto (match seller)</option>
+                <option value="en" data-i18n="agentLangEn">English</option>
+                <option value="zh" data-i18n="agentLangZh">Chinese (中文)</option>
+                <option value="bilingual" data-i18n="agentLangBi">Bilingual (English + 中文)</option>
+                <option value="de_en" data-i18n="agentLangDe">German + English</option>
+              </select>
+            </div>
+            <div>
+              <label for="agent-buyer-name" class="agent-small-label" data-i18n="agentBuyerName">Your name / company:</label>
+              <input id="agent-buyer-name" type="text" class="text-input input-compact" data-i18n-placeholder="agentBuyerNamePh" />
+            </div>
+            <div>
+              <label for="agent-buyer-contact" class="agent-small-label" data-i18n="agentBuyerContact">Your reply email / WhatsApp:</label>
+              <input id="agent-buyer-contact" type="text" class="text-input input-compact" data-i18n-placeholder="agentBuyerContactPh" />
+            </div>
+            <div>
+              <label for="agent-buyer-country" class="agent-small-label" data-i18n="agentBuyerCountry">Ship to:</label>
+              <input id="agent-buyer-country" type="text" class="text-input input-compact" data-i18n-placeholder="agentBuyerCountryPh" />
+            </div>
+          </div>
+
+          <div class="agent-extra-row">
+            <input id="agent-custom-note" type="text" class="text-input input-compact" data-i18n-placeholder="agentCustomNotePh" />
+            <button id="agent-btn-regenerate" type="button" class="btn btn-secondary" data-i18n="agentRegenerate">↻ Refresh Draft</button>
+          </div>
+        </div>
+
+        <!-- Drafted message preview (editable) -->
+        <div class="agent-draft-box">
+          <label for="agent-subject" class="agent-small-label" data-i18n="agentSubjectLabel">Subject:</label>
+          <input id="agent-subject" type="text" class="text-input input-compact" />
+
+          <label for="agent-message" class="agent-small-label" style="margin-top:10px;" data-i18n="agentMessageLabel">Drafted Inquiry Message:</label>
+          <textarea id="agent-message" rows="8" class="text-input agent-textarea"></textarea>
+        </div>
+      </div>
+
+      <div class="modal-footer agent-footer">
+        <button id="agent-btn-copy-open" type="button" class="btn btn-primary" data-i18n="agentBtnCopyOpen">
+          📋 Copy Message &amp; Open Seller Page ↗
+        </button>
+        <button id="agent-btn-whatsapp" type="button" class="btn btn-whatsapp hidden" data-i18n="agentBtnWhatsApp">
+          🟢 Send on WhatsApp
+        </button>
+        <button id="agent-btn-mailapp" type="button" class="btn btn-secondary" data-i18n="agentBtnMailApp">
+          📧 Open in Email App
+        </button>
+        <button id="agent-btn-autoemail" type="button" class="btn btn-accent hidden" data-i18n="agentBtnAutoEmail">
+          ✉ Auto-Send Email Now
+        </button>
       </div>
     </div>
   </div>

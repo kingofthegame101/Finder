@@ -2,6 +2,8 @@
   const I18N = window.I18N;
   const SPEC_LABELS_ZH = window.SPEC_LABELS_ZH || {};
 
+  const COUNTRIES = ["global", "cn", "eu", "jp", "us", "vn", "tw"];
+
   const SOURCES = {
     parts: [
       ["all", null],
@@ -18,9 +20,11 @@
     ],
     machines: [
       ["all", null],
-      ["machineseeker", "Machineseeker"],
+      ["machineseeker", "Machineseeker / Maschinensucher"],
       ["machinio", "Machinio"],
       ["exapro", "Exapro"],
+      ["presscity", "PressCity"],
+      ["machinepoint", "MachinePoint"],
       ["surplusrecord", "Surplus Record"],
       ["gallus", "Gallus (pre-owned)"],
       ["1688", "1688.com (阿里巴巴)"],
@@ -39,6 +43,7 @@
     machines: [
       { en: "Gallus EM 280", zh: "Gallus EM 280", comp: "Gallus EM 280", req: "" },
       { en: "Gallus EM 280 · 8 colours, UV", zh: "Gallus EM 280 · 8色, UV", comp: "Gallus EM 280", req: { en: "8 colours, UV", zh: "8色, UV" } },
+      { en: "Gallus EM 280 (China 二手)", zh: "Gallus EM 280 (中国货源)", comp: "Gallus EM 280", req: "", country: "cn" },
       { en: "Gallus EM 410", zh: "Gallus EM 410", comp: "Gallus EM 410", req: "" },
       { en: "Gallus ECS 340", zh: "Gallus ECS 340", comp: "Gallus ECS 340", req: "" },
     ],
@@ -47,25 +52,35 @@
   const state = {
     lang: "en",
     searchType: "parts",
+    country: "global",
+    capabilities: { serper_search: false, smtp_email: false, global_proxy: false, country_proxies: [] },
     results: [],
     lastResponse: null,
     savedItems: [],
+    inquiries: [],
     viewMode: "cards",
     activeModalItem: null,
+    activeAgentItem: null,
+    activeAgentContacts: null,
+    activeAgentLinks: null,
     recentSearches: [],
     loadingTimer: null,
-    loadingMode: "live",
   };
 
   const $ = (id) => document.getElementById(id);
   const el = {
     tabSearch: $("tab-search"),
     tabSaved: $("tab-saved"),
+    tabInquiries: $("tab-inquiries"),
     savedCountBadge: $("saved-count-badge"),
+    inqCountBadge: $("inq-count-badge"),
     btnLang: $("btn-lang"),
     btnTextSize: $("btn-text-size"),
+
     viewSearch: $("view-search"),
     viewSaved: $("view-saved"),
+    viewInquiries: $("view-inquiries"),
+
     typeParts: $("type-parts"),
     typeMachines: $("type-machines"),
     labelWhat: $("label-what"),
@@ -73,7 +88,8 @@
     inputComponent: $("input-component"),
     inputRequirements: $("input-requirements"),
     reqPreviewChips: $("req-preview-chips"),
-    selectRegion: $("select-region"),
+    countryPills: $("country-pills"),
+    capabilityBadges: $("capability-badges"),
     selectSupplier: $("select-supplier"),
     selectCount: $("select-count"),
     selectMode: $("select-mode"),
@@ -83,11 +99,15 @@
     examplesList: $("examples-list"),
     recentBar: $("recent-searches-bar"),
     recentList: $("recent-searches-list"),
+
     loadingPanel: $("loading-panel"),
     loadingHeadline: $("loading-headline"),
     loadingSubtext: $("loading-subtext"),
     noticeBanner: $("notice-banner"),
+
     resultsSection: $("results-section"),
+    directJumpBar: $("direct-jump-bar"),
+    directJumpLinks: $("direct-jump-links"),
     resultsCountText: $("results-count-text"),
     resultsMetaText: $("results-meta-text"),
     inputFilter: $("input-filter-results"),
@@ -98,11 +118,18 @@
     resultsCards: $("results-cards"),
     resultsTableWrap: $("results-table-wrap"),
     welcomeState: $("welcome-state"),
+
     savedEmpty: $("saved-empty"),
     savedList: $("saved-list"),
     btnGoSearch: $("btn-go-search"),
     btnCopySheets: $("btn-copy-sheets"),
     btnDownloadSavedCsv: $("btn-download-saved-csv"),
+
+    inqEmpty: $("inq-empty"),
+    inqList: $("inq-list"),
+    btnInqGoSearch: $("btn-inq-go-search"),
+    btnCopyInqSheets: $("btn-copy-inq-sheets"),
+
     modal: $("detail-modal"),
     modalClose: $("modal-close"),
     modalSupplier: $("modal-supplier"),
@@ -114,10 +141,33 @@
     modalReqsBlock: $("modal-reqs-block"),
     modalReqsList: $("modal-reqs-list"),
     modalSpecsTbody: $("modal-specs-tbody"),
+    modalBtnAsk: $("modal-btn-ask"),
     modalBtnSave: $("modal-btn-save"),
     modalBtnCopy: $("modal-btn-copy"),
     modalBtnTranslate: $("modal-btn-translate"),
     modalBtnOpen: $("modal-btn-open"),
+
+    agentModal: $("agent-modal"),
+    agentClose: $("agent-modal-close"),
+    agentItemSupplier: $("agent-item-supplier"),
+    agentItemTitle: $("agent-item-title"),
+    agentScanningBar: $("agent-scanning-bar"),
+    agentContactsChips: $("agent-contacts-chips"),
+    agentContactsHint: $("agent-contacts-hint"),
+    agentToEmail: $("agent-to-email"),
+    agentLang: $("agent-lang"),
+    agentBuyerName: $("agent-buyer-name"),
+    agentBuyerContact: $("agent-buyer-contact"),
+    agentBuyerCountry: $("agent-buyer-country"),
+    agentCustomNote: $("agent-custom-note"),
+    agentBtnRegenerate: $("agent-btn-regenerate"),
+    agentSubject: $("agent-subject"),
+    agentMessage: $("agent-message"),
+    agentBtnCopyOpen: $("agent-btn-copy-open"),
+    agentBtnWhatsApp: $("agent-btn-whatsapp"),
+    agentBtnMailApp: $("agent-btn-mailapp"),
+    agentBtnAutoEmail: $("agent-btn-autoemail"),
+
     toast: $("toast"),
   };
 
@@ -158,6 +208,15 @@
     return I18N.en[key] ? t(key) : code;
   }
 
+  function openBtnLabel(item) {
+    return t((item.search_type || state.searchType) === "machines" ? "openWebsite" : "openPartPage");
+  }
+
+  function hasExtractedContacts(item) {
+    const c = item.contacts || {};
+    return Boolean((c.emails && c.emails.length) || (c.phones && c.phones.length) || c.whatsapp || c.wechat);
+  }
+
   function translateUrl(url) {
     return `https://translate.google.com/translate?sl=auto&tl=zh-CN&u=${encodeURIComponent(url)}`;
   }
@@ -167,7 +226,7 @@
     el.toast.textContent = message;
     el.toast.classList.remove("hidden");
     clearTimeout(toastTimeout);
-    toastTimeout = setTimeout(() => el.toast.classList.add("hidden"), 3200);
+    toastTimeout = setTimeout(() => el.toast.classList.add("hidden"), 3400);
   }
 
   function isItemSaved(item) {
@@ -179,6 +238,53 @@
       .split(/[,;，；、\n]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+  }
+
+  function findItemAnywhere(id) {
+    return state.results.find((r) => r.id === id) || state.savedItems.find((s) => s.id === id) || null;
+  }
+
+  // ==================== COUNTRY SELECTOR & CAPABILITIES ====================
+  function renderCountryPills() {
+    el.countryPills.innerHTML = COUNTRIES.map((code) => {
+      const active = state.country === code;
+      return `<button type="button" class="country-pill ${active ? "active" : ""}" data-country="${code}" role="radio" aria-checked="${active}">${escapeHtml(
+        t(`country_${code}`)
+      )}</button>`;
+    }).join("");
+    renderCapabilityBadges();
+  }
+
+  function setCountry(code) {
+    if (!COUNTRIES.includes(code)) return;
+    state.country = code;
+    localStorage.setItem("cf_country", code);
+    renderCountryPills();
+  }
+
+  function renderCapabilityBadges() {
+    const badges = [];
+    const proxyForSelected =
+      state.capabilities.global_proxy || (state.capabilities.country_proxies || []).includes(state.country);
+    if (proxyForSelected) {
+      badges.push(`<span class="req-pill-ok">✓ ${escapeHtml(t("proxyActiveBadge"))}</span>`);
+    }
+    if (state.capabilities.serper_search) {
+      badges.push(`<span class="req-pill-ok">✓ ${escapeHtml(t("serperActiveBadge"))}</span>`);
+    }
+    el.capabilityBadges.innerHTML = badges.join("");
+  }
+
+  async function loadCapabilities() {
+    try {
+      const resp = await fetch("/api/capabilities");
+      if (resp.ok) {
+        state.capabilities = await resp.json();
+        renderCapabilityBadges();
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   // ==================== LANGUAGE & PREFERENCES ====================
@@ -193,12 +299,14 @@
     });
     el.btnLang.textContent = t("langSwitch");
     updateTextSizeButton();
+    renderCountryPills();
     applySearchType(false);
     updateRequirementChips();
     renderRecentSearches();
     renderResultsMeta();
     renderResults();
     renderSavedList();
+    renderInquiriesList();
     if (state.activeModalItem) openModal(state.activeModalItem);
   }
 
@@ -261,19 +369,21 @@
 
   // ==================== NAVIGATION ====================
   function switchTab(tab) {
-    const isSearch = tab === "search";
-    el.tabSearch.classList.toggle("active", isSearch);
-    el.tabSaved.classList.toggle("active", !isSearch);
-    el.viewSearch.classList.toggle("hidden", !isSearch);
-    el.viewSaved.classList.toggle("hidden", isSearch);
-    if (!isSearch) renderSavedList();
+    el.tabSearch.classList.toggle("active", tab === "search");
+    el.tabSaved.classList.toggle("active", tab === "saved");
+    el.tabInquiries.classList.toggle("active", tab === "inquiries");
+    el.viewSearch.classList.toggle("hidden", tab !== "search");
+    el.viewSaved.classList.toggle("hidden", tab !== "saved");
+    el.viewInquiries.classList.toggle("hidden", tab !== "inquiries");
+    if (tab === "saved") renderSavedList();
+    if (tab === "inquiries") renderInquiriesList();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   // ==================== RECENT SEARCHES ====================
   function loadRecentSearches() {
     try {
-      const stored = JSON.parse(localStorage.getItem("cf_recent_searches_v2") || "[]");
+      const stored = JSON.parse(localStorage.getItem("cf_recent_searches_v3") || "[]");
       state.recentSearches = Array.isArray(stored) ? stored.slice(0, 6) : [];
     } catch {
       state.recentSearches = [];
@@ -289,11 +399,12 @@
           !(
             r.component.toLowerCase() === entry.component.toLowerCase() &&
             r.requirements === entry.requirements &&
-            r.searchType === entry.searchType
+            r.searchType === entry.searchType &&
+            r.country === entry.country
           )
       ),
     ].slice(0, 6);
-    localStorage.setItem("cf_recent_searches_v2", JSON.stringify(state.recentSearches));
+    localStorage.setItem("cf_recent_searches_v3", JSON.stringify(state.recentSearches));
     renderRecentSearches();
   }
 
@@ -306,24 +417,25 @@
     el.recentList.innerHTML = state.recentSearches
       .map((item, idx) => {
         const icon = item.searchType === "machines" ? "🏭" : "🔩";
-        const req = item.requirements ? " · " + escapeHtml(item.requirements.slice(0, 24)) : "";
-        return `<button type="button" class="recent-chip" data-recent-idx="${idx}">${icon} ${escapeHtml(item.component)}${req}</button>`;
+        const cLabel = item.country && item.country !== "global" ? ` [${item.country.toUpperCase()}]` : "";
+        const req = item.requirements ? " · " + escapeHtml(item.requirements.slice(0, 20)) : "";
+        return `<button type="button" class="recent-chip" data-recent-idx="${idx}">${icon} ${escapeHtml(item.component)}${escapeHtml(cLabel)}${req}</button>`;
       })
       .join("");
   }
 
-  // ==================== API ====================
-  function persistSavedLocally() {
+  // ==================== SAVED LIST & INQUIRIES PERSISTENCE ====================
+  function persistLocal(key, data) {
     try {
-      localStorage.setItem("cf_saved_backup", JSON.stringify(state.savedItems));
+      localStorage.setItem(key, JSON.stringify(data));
     } catch {
-      /* ignore storage quota errors */
+      /* ignore */
     }
   }
 
-  function loadSavedLocally() {
+  function readLocal(key) {
     try {
-      const raw = JSON.parse(localStorage.getItem("cf_saved_backup") || "[]");
+      const raw = JSON.parse(localStorage.getItem(key) || "[]");
       return Array.isArray(raw) ? raw : [];
     } catch {
       return [];
@@ -331,7 +443,7 @@
   }
 
   async function loadSavedFromServer() {
-    const localBackup = loadSavedLocally();
+    const localBackup = readLocal("cf_saved_backup");
     try {
       const resp = await fetch("/api/saved");
       if (!resp.ok) throw new Error();
@@ -339,9 +451,8 @@
       const serverItems = data.items || [];
       if (serverItems.length) {
         state.savedItems = serverItems;
-        persistSavedLocally();
+        persistLocal("cf_saved_backup", state.savedItems);
       } else if (localBackup.length) {
-        // Restore local backup if cloud free-tier container restarted
         state.savedItems = localBackup;
         for (const item of localBackup.slice().reverse()) {
           fetch("/api/saved", {
@@ -358,17 +469,44 @@
     renderSavedList();
   }
 
+  async function loadInquiriesFromServer() {
+    const localBackup = readLocal("cf_inquiries_backup");
+    try {
+      const resp = await fetch("/api/inquiries");
+      if (!resp.ok) throw new Error();
+      const data = await resp.json();
+      const serverItems = data.items || [];
+      if (serverItems.length) {
+        state.inquiries = serverItems;
+        persistLocal("cf_inquiries_backup", state.inquiries);
+      } else if (localBackup.length) {
+        state.inquiries = localBackup;
+        for (const inq of localBackup.slice().reverse()) {
+          fetch("/api/inquiry/send", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...inq, send_via_smtp: false }),
+          }).catch(() => {});
+        }
+      }
+    } catch {
+      state.inquiries = localBackup;
+    }
+    renderInquiriesList();
+  }
+
   async function toggleSaveItem(item) {
     const existing = state.savedItems.find((s) => s.id === item.id || (item.url && s.url === item.url));
     if (existing) {
       await fetch(`/api/saved/${encodeURIComponent(existing.id)}`, { method: "DELETE" }).catch(() => {});
       state.savedItems = state.savedItems.filter((s) => s.id !== existing.id);
-      persistSavedLocally();
+      persistLocal("cf_saved_backup", state.savedItems);
       showToast(t("toastRemoved"));
     } else {
       const payload = {
         id: item.id,
         search_type: item.search_type || state.searchType,
+        country: item.country || state.country,
         title: item.title || "",
         supplier: item.supplier || "",
         domain: item.domain || "",
@@ -378,6 +516,7 @@
         price_note: item.price_note || "",
         availability: item.availability || "",
         specs: item.specs || {},
+        contacts: item.contacts || {},
         matched_requirements: item.matched_requirements || [],
         unconfirmed_requirements: item.unconfirmed_requirements || [],
         match_score: item.match_score || 0,
@@ -397,10 +536,10 @@
           savedRecord = data.item;
         }
       } catch {
-        /* fallback to local backup */
+        /* fallback */
       }
       state.savedItems = [savedRecord, ...state.savedItems.filter((s) => s.id !== savedRecord.id)];
-      persistSavedLocally();
+      persistLocal("cf_saved_backup", state.savedItems);
       showToast(t("toastSaved"));
     }
     renderResults();
@@ -416,7 +555,7 @@
     }).catch(() => {});
     const target = state.savedItems.find((s) => s.id === itemId);
     if (target) target.note = note;
-    persistSavedLocally();
+    persistLocal("cf_saved_backup", state.savedItems);
     showToast(t("toastNoteSaved"));
   }
 
@@ -443,12 +582,12 @@
     }
   }
 
-  async function copyText(text, successKey) {
+  async function copyText(text, successKey = "toastCopied") {
     try {
       await navigator.clipboard.writeText(text);
-      showToast(t(successKey));
+      if (successKey) showToast(t(successKey));
+      return true;
     } catch {
-      // Fallback for phones / non-HTTPS pages where the Clipboard API is unavailable
       const area = document.createElement("textarea");
       area.value = text;
       area.setAttribute("readonly", "");
@@ -456,9 +595,10 @@
       area.style.opacity = "0";
       document.body.appendChild(area);
       area.select();
-      const ok = document.execCommand && document.execCommand("copy");
+      const ok = Boolean(document.execCommand && document.execCommand("copy"));
       area.remove();
-      showToast(ok ? t(successKey) : t("toastCopyFail"));
+      if (successKey) showToast(ok ? t(successKey) : t("toastCopyFail"));
+      return ok;
     }
   }
 
@@ -486,6 +626,29 @@
     copyText([header.join("\t"), ...rows].join("\n"), "toastCopiedSheets");
   }
 
+  function copyInquiriesForSheets() {
+    if (!state.inquiries.length) {
+      showToast(t("toastNothing"));
+      return;
+    }
+    const header = ["Machine / Item", "Seller", "Status", "Quoted Price", "Channel", "Notes", "Date", "URL"];
+    const rows = state.inquiries.map((inq) =>
+      [
+        inq.title,
+        inq.supplier || inq.to_email || "",
+        t(`inqStatus_${inq.status || "sent"}`),
+        inq.quoted_price || "",
+        t(`inqChannel_${inq.channel || "portal_copy"}`),
+        inq.note || "",
+        inq.created_at || "",
+        inq.url || "",
+      ]
+        .map((c) => String(c ?? "").replace(/\t|\r?\n/g, " "))
+        .join("\t")
+    );
+    copyText([header.join("\t"), ...rows].join("\n"), "toastCopiedSheets");
+  }
+
   // ==================== SEARCH FLOW ====================
   function setLoading(isLoading, mode) {
     el.btnSubmit.disabled = isLoading;
@@ -494,25 +657,26 @@
     clearInterval(state.loadingTimer);
     if (!isLoading) return;
 
+    const countryName = t(`country_${state.country}`);
     const stages =
       mode === "demo"
-        ? [["loadingDemo", "loadingDemoSub"]]
+        ? [[t("loadingDemo"), t("loadingDemoSub")]]
         : [
-            ["loading1", "loading1Sub"],
-            ["loading2", "loading2Sub"],
-            ["loading3", "loading3Sub"],
+            [t("loading1", { country: countryName }), t("loading1Sub")],
+            [t("loading2"), t("loading2Sub")],
+            [t("loading3"), t("loading3Sub")],
           ];
     let step = 0;
     const show = () => {
-      el.loadingHeadline.textContent = t(stages[step][0]);
-      el.loadingSubtext.textContent = t(stages[step][1]);
+      el.loadingHeadline.textContent = stages[step][0];
+      el.loadingSubtext.textContent = stages[step][1];
     };
     show();
     if (stages.length > 1) {
       state.loadingTimer = setInterval(() => {
         step = Math.min(step + 1, stages.length - 1);
         show();
-      }, 2500);
+      }, 2400);
     }
   }
 
@@ -526,7 +690,7 @@
     }
 
     const mode = modeOverride || el.selectMode.value;
-    saveRecentSearch({ component, requirements, searchType: state.searchType });
+    saveRecentSearch({ component, requirements, searchType: state.searchType, country: state.country });
     el.inputComponent.blur();
     el.inputRequirements.blur();
     el.welcomeState.classList.add("hidden");
@@ -545,7 +709,7 @@
           supplier_filter: el.selectSupplier.value,
           mode,
           search_type: state.searchType,
-          region: el.selectRegion.value,
+          country: state.country,
         }),
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -576,7 +740,23 @@
     }
     const modeKey =
       data.mode_used === "live" ? "modeUsedLive" : data.mode_used === "demo_fallback" ? "modeUsedFallback" : "modeUsedDemo";
-    el.resultsMetaText.textContent = `${t(modeKey)} · ${t("finishedIn", { s: data.elapsed_seconds })}`;
+    const countryTag = data.country ? t(`country_${data.country}`) : "";
+    el.resultsMetaText.textContent = `${countryTag} · ${t(modeKey)} · ${t("finishedIn", { s: data.elapsed_seconds })}`;
+
+    const jumpLinks = data.direct_marketplace_links || [];
+    if (jumpLinks.length) {
+      el.directJumpBar.classList.remove("hidden");
+      el.directJumpLinks.innerHTML = jumpLinks
+        .map(
+          (lnk) =>
+            `<a href="${escapeHtml(safeUrl(lnk.url))}" target="_blank" rel="noopener noreferrer" class="jump-link-chip">${escapeHtml(
+              lnk.name
+            )} ↗</a>`
+        )
+        .join("");
+    } else {
+      el.directJumpBar.classList.add("hidden");
+    }
   }
 
   // ==================== RENDER RESULTS ====================
@@ -645,6 +825,7 @@
                 <div class="supplier-row">
                   <span class="supplier-pill">${escapeHtml(item.supplier || item.domain)}</span>
                   ${item.is_sample ? `<span class="sample-pill">${escapeHtml(t("sampleBadge"))}</span>` : ""}
+                  ${hasExtractedContacts(item) ? `<span class="contact-pill">${escapeHtml(t("contactFoundBadge"))}</span>` : ""}
                   <span class="domain-label">${escapeHtml(item.domain)}</span>
                 </div>
                 <h3 class="result-title" data-open-modal="${id}">${escapeHtml(item.title)}</h3>
@@ -658,14 +839,15 @@
             ${hasReqs ? `<div class="chip-row">${reqChips(item)}</div>` : ""}
             ${specsGrid(item)}
             <div class="card-actions">
-              <a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">${escapeHtml(t("openWebsite"))}</a>
+              <a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">${escapeHtml(openBtnLabel(item))}</a>
+              <button type="button" class="btn btn-accent" data-ask-price="${id}">${escapeHtml(t("askPriceBtn"))}</button>
+              <button type="button" class="btn btn-secondary" data-open-modal="${id}">${escapeHtml(t("viewDetails"))}</button>
+              <button type="button" class="btn ${saved ? "btn-saved" : "btn-secondary"}" data-toggle-save="${id}">${escapeHtml(t(saved ? "saved" : "save"))}</button>
               ${
                 state.lang === "zh" && item.url
                   ? `<a href="${escapeHtml(translateUrl(item.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">${escapeHtml(t("openTranslated"))}</a>`
                   : ""
               }
-              <button type="button" class="btn btn-secondary" data-open-modal="${id}">${escapeHtml(t("viewDetails"))}</button>
-              <button type="button" class="btn ${saved ? "btn-saved" : "btn-secondary"}" data-toggle-save="${id}">${escapeHtml(t(saved ? "saved" : "save"))}</button>
             </div>
           </article>`;
       })
@@ -696,6 +878,7 @@
             <td><span class="match-badge ${(item.match_score || 0) >= 70 ? "match-high" : "match-mid"}">${item.match_score}%</span></td>
             <td>${topSpecs || `<span class="muted">${escapeHtml(t("checkWebsite"))}</span>`}</td>
             <td class="nowrap">
+              <button type="button" class="btn btn-accent" data-ask-price="${id}">${escapeHtml(t("askPriceBtn"))}</button>
               <button type="button" class="btn ${saved ? "btn-saved" : "btn-secondary"}" data-toggle-save="${id}">${escapeHtml(t(saved ? "saved" : "save"))}</button>
               <a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">↗</a>
             </td>
@@ -732,7 +915,6 @@
                 <div class="supplier-row">
                   <span class="type-pill">${escapeHtml(typeLabel)}</span>
                   <span class="supplier-pill">${escapeHtml(item.supplier || item.domain)}</span>
-                  ${item.is_sample ? `<span class="sample-pill">${escapeHtml(t("sampleBadge"))}</span>` : ""}
                   <span class="domain-label">${escapeHtml(t("savedAt", { d: item.saved_at || "" }))}</span>
                 </div>
                 <h3 class="result-title" data-open-saved-modal="${id}">${escapeHtml(item.title)}</h3>
@@ -745,12 +927,255 @@
               <button type="button" class="btn btn-secondary" data-save-note="${id}">${escapeHtml(t("saveNote"))}</button>
             </div>
             <div class="card-actions">
-              <a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">${escapeHtml(t("openWebsite"))}</a>
+              <a href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">${escapeHtml(openBtnLabel(item))}</a>
+              <button type="button" class="btn btn-accent" data-ask-price="${id}">${escapeHtml(t("askPriceBtn"))}</button>
               <button type="button" class="btn btn-danger" data-remove-saved="${id}">${escapeHtml(t("remove"))}</button>
             </div>
           </article>`;
       })
       .join("");
+  }
+
+  // ==================== INQUIRIES TRACKER ====================
+  function renderInquiriesList() {
+    el.inqCountBadge.textContent = String(state.inquiries.length);
+    if (!state.inquiries.length) {
+      el.inqEmpty.classList.remove("hidden");
+      el.inqList.innerHTML = "";
+      return;
+    }
+    el.inqEmpty.classList.add("hidden");
+    const statuses = ["sent", "quoted", "negotiating", "closed"];
+    el.inqList.innerHTML = state.inquiries
+      .map((inq) => {
+        const id = escapeHtml(inq.id);
+        const curStatus = inq.status || "sent";
+        const statusOpts = statuses
+          .map((st) => `<option value="${st}" ${st === curStatus ? "selected" : ""}>${escapeHtml(t(`inqStatus_${st}`))}</option>`)
+          .join("");
+        return `
+          <article class="card saved-item">
+            <div class="result-card-top">
+              <div class="result-head">
+                <div class="supplier-row">
+                  <span class="supplier-pill">${escapeHtml(inq.supplier || inq.to_email || "Seller")}</span>
+                  <span class="contact-pill">${escapeHtml(t(`inqChannel_${inq.channel || "portal_copy"}`))}</span>
+                  <span class="domain-label">${escapeHtml(inq.created_at || "")}</span>
+                </div>
+                <h3 class="result-title">${escapeHtml(inq.title)}</h3>
+              </div>
+              <div>
+                <select class="select-input inq-status-select" data-inq-status="${id}">${statusOpts}</select>
+              </div>
+            </div>
+
+            <div class="note-row">
+              <input type="text" class="note-input" data-inq-quote="${id}" value="${escapeHtml(inq.quoted_price || "")}" placeholder="${escapeHtml(
+          t("inqQuotedPlaceholder")
+        )}" />
+              <input type="text" class="note-input" data-inq-note="${id}" value="${escapeHtml(inq.note || "")}" placeholder="${escapeHtml(
+          t("inqNotePlaceholder")
+        )}" />
+              <button type="button" class="btn btn-secondary" data-save-inq="${id}">${escapeHtml(t("inqSaveUpdate"))}</button>
+            </div>
+
+            <details>
+              <summary class="muted" style="cursor:pointer;font-weight:600;">${escapeHtml(t("inqViewMsg"))}</summary>
+              <div class="inq-msg-preview" style="margin-top:8px;">${escapeHtml(inq.message || "")}</div>
+            </details>
+
+            <div class="card-actions">
+              <a href="${escapeHtml(safeUrl(inq.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">${escapeHtml(t("openWebsite"))}</a>
+              <button type="button" class="btn btn-danger" data-delete-inq="${id}">${escapeHtml(t("remove"))}</button>
+            </div>
+          </article>`;
+      })
+      .join("");
+  }
+
+  async function updateInquiryRecord(id, fields) {
+    await fetch(`/api/inquiries/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields),
+    }).catch(() => {});
+    const target = state.inquiries.find((i) => i.id === id);
+    if (target) Object.assign(target, fields);
+    persistLocal("cf_inquiries_backup", state.inquiries);
+    showToast(t("toastNoteSaved"));
+    renderInquiriesList();
+  }
+
+  async function deleteInquiryRecord(id) {
+    await fetch(`/api/inquiries/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+    state.inquiries = state.inquiries.filter((i) => i.id !== id);
+    persistLocal("cf_inquiries_backup", state.inquiries);
+    renderInquiriesList();
+    showToast(t("toastRemoved"));
+  }
+
+  // ==================== ASK PRICE AGENT MODAL ====================
+  function getSelectedTopics() {
+    return Array.from(el.agentModal.querySelectorAll(".topic-checks input:checked")).map((cb) => cb.value);
+  }
+
+  function loadBuyerProfile() {
+    try {
+      const prof = JSON.parse(localStorage.getItem("cf_buyer_profile") || "{}");
+      el.agentBuyerName.value = prof.name || "";
+      el.agentBuyerContact.value = prof.contact || "";
+      el.agentBuyerCountry.value = prof.country || "";
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function saveBuyerProfile() {
+    persistLocal("cf_buyer_profile", {
+      name: el.agentBuyerName.value.trim(),
+      contact: el.agentBuyerContact.value.trim(),
+      country: el.agentBuyerCountry.value.trim(),
+    });
+  }
+
+  function renderDetectedContacts(contacts) {
+    const chips = [];
+    (contacts.emails || []).forEach((em) => chips.push(`<span class="req-pill-ok">✉ ${escapeHtml(em)}</span>`));
+    (contacts.phones || []).forEach((ph) => chips.push(`<span class="contact-pill">📞 ${escapeHtml(ph)}</span>`));
+    if (contacts.whatsapp) chips.push(`<span class="req-pill-ok">🟢 WhatsApp: +${escapeHtml(contacts.whatsapp)}</span>`);
+    if (contacts.wechat) chips.push(`<span class="req-pill-ok">💬 WeChat: ${escapeHtml(contacts.wechat)}</span>`);
+    el.agentContactsChips.innerHTML = chips.join("");
+
+    if ((contacts.emails || []).length && !el.agentToEmail.value) {
+      el.agentToEmail.value = contacts.emails[0];
+    }
+
+    if (contacts.is_portal && !(contacts.emails || []).length) {
+      el.agentContactsHint.textContent = t("agentPortalHint");
+    } else if (!(contacts.emails || []).length) {
+      el.agentContactsHint.textContent = t("agentNoDirectEmail");
+    } else {
+      el.agentContactsHint.textContent = "";
+    }
+
+    el.agentBtnWhatsApp.classList.toggle("hidden", !contacts.whatsapp);
+    const showAutoEmail = Boolean(state.capabilities.smtp_email || el.agentToEmail.value.trim());
+    el.agentBtnAutoEmail.classList.toggle("hidden", !showAutoEmail);
+  }
+
+  async function refreshAgentDraft(scanContacts = false) {
+    const item = state.activeAgentItem;
+    if (!item) return;
+    saveBuyerProfile();
+    if (scanContacts) el.agentScanningBar.classList.remove("hidden");
+
+    try {
+      const resp = await fetch("/api/inquiry/prepare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: item.title || "",
+          url: item.url || "",
+          supplier: item.supplier || item.domain || "",
+          search_type: item.search_type || state.searchType,
+          country: item.country || state.country,
+          specs: item.specs || {},
+          contacts: state.activeAgentContacts || item.contacts || {},
+          is_sample: Boolean(item.is_sample),
+          inquiry_lang: el.agentLang.value,
+          topics: getSelectedTopics(),
+          custom_note: el.agentCustomNote.value.trim(),
+          buyer_name: el.agentBuyerName.value.trim(),
+          buyer_contact: el.agentBuyerContact.value.trim(),
+          buyer_country: el.agentBuyerCountry.value.trim(),
+          scan_contacts: scanContacts,
+        }),
+      });
+      if (!resp.ok) throw new Error();
+      const data = await resp.json();
+      state.activeAgentContacts = data.contacts || {};
+      item.contacts = state.activeAgentContacts;
+      state.activeAgentLinks = data.links || {};
+      el.agentSubject.value = data.draft.subject || "";
+      el.agentMessage.value = data.draft.message || "";
+      renderDetectedContacts(state.activeAgentContacts);
+    } catch {
+      /* keep current draft */
+    } finally {
+      el.agentScanningBar.classList.add("hidden");
+    }
+  }
+
+  function openAskPriceModal(item) {
+    if (!item) return;
+    closeModal();
+    state.activeAgentItem = item;
+    state.activeAgentContacts = item.contacts || {};
+    el.agentItemSupplier.textContent = item.supplier || item.domain || "Seller";
+    el.agentItemTitle.textContent = item.title || "";
+    el.agentToEmail.value = ((item.contacts && item.contacts.emails) || [])[0] || "";
+    el.agentCustomNote.value = "";
+    el.agentLang.value = "auto";
+    loadBuyerProfile();
+    renderDetectedContacts(state.activeAgentContacts);
+
+    el.agentModal.classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    refreshAgentDraft(true);
+  }
+
+  function closeAgentModal() {
+    el.agentModal.classList.add("hidden");
+    document.body.classList.remove("modal-open");
+    state.activeAgentItem = null;
+  }
+
+  async function logOrSendInquiry(channel, sendViaSmtp = false) {
+    const item = state.activeAgentItem;
+    if (!item) return null;
+    saveBuyerProfile();
+
+    const payload = {
+      item_id: item.id || "",
+      title: item.title || "",
+      supplier: item.supplier || item.domain || "",
+      url: item.url || "",
+      to_email: el.agentToEmail.value.trim(),
+      channel,
+      subject: el.agentSubject.value.trim(),
+      message: el.agentMessage.value.trim(),
+      reply_to: el.agentBuyerContact.value.trim(),
+      send_via_smtp: sendViaSmtp,
+      status: "sent",
+    };
+
+    try {
+      const resp = await fetch("/api/inquiry/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (sendViaSmtp && data.status === "smtp_failed") {
+        return { smtpFailed: true, detail: data.detail };
+      }
+      if (data.item) {
+        state.inquiries = [data.item, ...state.inquiries.filter((i) => i.id !== data.item.id)];
+        persistLocal("cf_inquiries_backup", state.inquiries);
+        renderInquiriesList();
+      }
+      return data;
+    } catch {
+      const fallback = {
+        ...payload,
+        id: `inq-${Date.now()}`,
+        created_at: new Date().toISOString().slice(0, 16).replace("T", " "),
+      };
+      state.inquiries.unshift(fallback);
+      persistLocal("cf_inquiries_backup", state.inquiries);
+      renderInquiriesList();
+      return { item: fallback };
+    }
   }
 
   // ==================== DETAIL MODAL ====================
@@ -764,6 +1189,7 @@
     el.modalAvailability.textContent = availabilityText(item);
     el.modalDescription.textContent = item.description || t("noDesc");
     el.modalBtnOpen.href = safeUrl(item.url);
+    el.modalBtnOpen.textContent = openBtnLabel(item);
     el.modalBtnTranslate.classList.toggle("hidden", !(state.lang === "zh" && item.url));
     if (item.url) el.modalBtnTranslate.href = translateUrl(item.url);
 
@@ -797,13 +1223,20 @@
   // ==================== EVENTS ====================
   el.tabSearch.addEventListener("click", () => switchTab("search"));
   el.tabSaved.addEventListener("click", () => switchTab("saved"));
+  el.tabInquiries.addEventListener("click", () => switchTab("inquiries"));
   el.btnGoSearch.addEventListener("click", () => switchTab("search"));
+  el.btnInqGoSearch.addEventListener("click", () => switchTab("search"));
   el.btnLang.addEventListener("click", () => setLanguage(state.lang === "zh" ? "en" : "zh"));
   el.btnTextSize.addEventListener("click", () => {
     const next = !document.body.classList.contains("large-text");
     document.body.classList.toggle("large-text", next);
     localStorage.setItem("cf_large_text", next ? "1" : "0");
     updateTextSizeButton();
+  });
+
+  el.countryPills.addEventListener("click", (e) => {
+    const pill = e.target.closest("[data-country]");
+    if (pill) setCountry(pill.dataset.country);
   });
 
   el.typeParts.addEventListener("click", () => setSearchType("parts"));
@@ -837,6 +1270,7 @@
     const ex = EXAMPLES[state.searchType][Number(chip.dataset.exampleIdx)];
     el.inputComponent.value = ex.comp;
     el.inputRequirements.value = typeof ex.req === "object" ? ex.req[state.lang] : ex.req;
+    if (ex.country) setCountry(ex.country);
     updateRequirementChips();
   });
 
@@ -850,6 +1284,7 @@
       localStorage.setItem("cf_search_type", state.searchType);
       applySearchType(true);
     }
+    if (item.country) setCountry(item.country);
     el.inputComponent.value = item.component;
     el.inputRequirements.value = item.requirements;
     updateRequirementChips();
@@ -874,8 +1309,16 @@
   el.btnExportResults.addEventListener("click", () => exportCsv(getFilteredAndSortedResults()));
   el.btnDownloadSavedCsv.addEventListener("click", () => exportCsv(state.savedItems));
   el.btnCopySheets.addEventListener("click", () => copyForGoogleSheets(state.savedItems));
+  el.btnCopyInqSheets.addEventListener("click", copyInquiriesForSheets);
 
   document.addEventListener("click", (e) => {
+    const askBtn = e.target.closest("[data-ask-price]");
+    if (askBtn) {
+      const item = findItemAnywhere(askBtn.dataset.askPrice);
+      if (item) openAskPriceModal(item);
+      return;
+    }
+
     const openBtn = e.target.closest("[data-open-modal]");
     if (openBtn) return openModal(state.results.find((r) => r.id === openBtn.dataset.openModal));
 
@@ -901,15 +1344,45 @@
     if (removeBtn) {
       const item = state.savedItems.find((s) => s.id === removeBtn.dataset.removeSaved);
       if (item) toggleSaveItem(item);
+      return;
+    }
+
+    const saveInqBtn = e.target.closest("[data-save-inq]");
+    if (saveInqBtn) {
+      const id = saveInqBtn.dataset.saveInq;
+      const qInput = document.querySelector(`[data-inq-quote="${CSS.escape(id)}"]`);
+      const nInput = document.querySelector(`[data-inq-note="${CSS.escape(id)}"]`);
+      const sSelect = document.querySelector(`[data-inq-status="${CSS.escape(id)}"]`);
+      const quoted = qInput ? qInput.value.trim() : "";
+      const nextStatus = quoted && sSelect && sSelect.value === "sent" ? "quoted" : sSelect ? sSelect.value : "sent";
+      updateInquiryRecord(id, {
+        quoted_price: quoted,
+        note: nInput ? nInput.value.trim() : "",
+        status: nextStatus,
+      });
+      return;
+    }
+
+    const delInqBtn = e.target.closest("[data-delete-inq]");
+    if (delInqBtn) {
+      deleteInquiryRecord(delInqBtn.dataset.deleteInq);
     }
   });
 
+  document.addEventListener("change", (e) => {
+    const stSelect = e.target.closest("[data-inq-status]");
+    if (stSelect) {
+      updateInquiryRecord(stSelect.dataset.inqStatus, { status: stSelect.value });
+    }
+  });
+
+  // Detail modal events
   el.modalClose.addEventListener("click", closeModal);
   el.modal.addEventListener("click", (e) => {
     if (e.target === el.modal) closeModal();
   });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !el.modal.classList.contains("hidden")) closeModal();
+  el.modalBtnAsk.addEventListener("click", () => {
+    if (state.activeModalItem) openAskPriceModal(state.activeModalItem);
   });
   el.modalBtnSave.addEventListener("click", () => {
     if (state.activeModalItem) toggleSaveItem(state.activeModalItem);
@@ -928,13 +1401,91 @@
     copyText(lines.join("\n"), "toastCopied");
   });
 
+  // Ask Price Agent modal events
+  el.agentClose.addEventListener("click", closeAgentModal);
+  el.agentModal.addEventListener("click", (e) => {
+    if (e.target === el.agentModal) closeAgentModal();
+  });
+  el.agentToEmail.addEventListener("input", () => {
+    el.agentBtnAutoEmail.classList.toggle("hidden", !(state.capabilities.smtp_email || el.agentToEmail.value.trim()));
+  });
+  el.agentLang.addEventListener("change", () => refreshAgentDraft(false));
+  el.agentModal.querySelectorAll(".topic-checks input").forEach((cb) => {
+    cb.addEventListener("change", () => refreshAgentDraft(false));
+  });
+  el.agentBtnRegenerate.addEventListener("click", () => refreshAgentDraft(false));
+
+  el.agentBtnCopyOpen.addEventListener("click", async () => {
+    const item = state.activeAgentItem;
+    if (!item) return;
+    await copyText(el.agentMessage.value, null);
+    await logOrSendInquiry("portal_copy", false);
+    const targetUrl = (state.activeAgentContacts && state.activeAgentContacts.contact_url) || item.url;
+    if (targetUrl) window.open(safeUrl(targetUrl), "_blank", "noopener");
+    showToast(t("agentLoggedToast"));
+    closeAgentModal();
+  });
+
+  el.agentBtnWhatsApp.addEventListener("click", async () => {
+    const wa = (state.activeAgentContacts && state.activeAgentContacts.whatsapp) || "";
+    if (!wa) return;
+    await logOrSendInquiry("whatsapp", false);
+    const waUrl = `https://wa.me/${encodeURIComponent(wa.replace(/\D/g, ""))}?text=${encodeURIComponent(el.agentMessage.value)}`;
+    window.open(waUrl, "_blank", "noopener");
+    closeAgentModal();
+  });
+
+  el.agentBtnMailApp.addEventListener("click", async () => {
+    const to = el.agentToEmail.value.trim();
+    await logOrSendInquiry("mailto", false);
+    const mailto = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(el.agentSubject.value)}&body=${encodeURIComponent(
+      el.agentMessage.value
+    )}`;
+    window.location.href = mailto;
+    closeAgentModal();
+  });
+
+  el.agentBtnAutoEmail.addEventListener("click", async () => {
+    const to = el.agentToEmail.value.trim();
+    if (!to || !to.includes("@")) {
+      el.agentToEmail.focus();
+      showToast(t("agentEmailPlaceholder"));
+      return;
+    }
+    el.agentBtnAutoEmail.disabled = true;
+    const res = await logOrSendInquiry("smtp", true);
+    el.agentBtnAutoEmail.disabled = false;
+    if (res && res.smtpFailed) {
+      showToast(t("agentSmtpNotSet"));
+      const mailto = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(el.agentSubject.value)}&body=${encodeURIComponent(
+        el.agentMessage.value
+      )}`;
+      window.location.href = mailto;
+      await logOrSendInquiry("mailto", false);
+      closeAgentModal();
+      return;
+    }
+    showToast(t("agentEmailSentOk"));
+    closeAgentModal();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!el.agentModal.classList.contains("hidden")) closeAgentModal();
+      else if (!el.modal.classList.contains("hidden")) closeModal();
+    }
+  });
+
   // ==================== INIT ====================
   const storedLang = localStorage.getItem("cf_lang");
   state.lang = storedLang || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
   state.searchType = localStorage.getItem("cf_search_type") === "machines" ? "machines" : "parts";
+  state.country = COUNTRIES.includes(localStorage.getItem("cf_country")) ? localStorage.getItem("cf_country") : "global";
   document.body.classList.toggle("large-text", localStorage.getItem("cf_large_text") === "1");
   applySearchType(true);
   applyLanguage();
+  loadCapabilities();
   loadRecentSearches();
   loadSavedFromServer();
+  loadInquiriesFromServer();
 })();

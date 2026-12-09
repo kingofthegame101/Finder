@@ -1,20 +1,25 @@
 """
 Web search and scraper for machine parts AND used (second-hand) machines.
 
-Uses only the Python standard library (urllib, html.parser, json, re, concurrent.futures)
-so it runs on any Python 3.10+ installation and deploys easily to cloud hosts.
-
-Results are returned with language-neutral codes (availability, price_note, notice_code)
-so the frontend can display them in English or Chinese.
+v3 upgrades:
+1. Country-oriented search (Global, China, Germany/Europe, Japan, USA, Vietnam, Taiwan)
+   with localized queries, Accept-Language headers, country marketplaces, and optional
+   per-country proxy routing (PROXY_CN, PROXY_EU, PROXY_JP, PROXY_US, PROXY_VN, PROXY_TW, PROXY_ALL).
+2. Multi-engine search (Serper.dev Google API when SERPER_API_KEY is set, plus DuckDuckGo
+   and Bing HTML fallbacks) + deep-listing URL scoring that filters out generic homepages.
+3. Automatic seller contact extraction (emails, phone/WhatsApp, WeChat, contact page links)
+   for the built-in Ask Price Inquiry Agent.
 """
 
 from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import ssl
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -29,6 +34,8 @@ USER_AGENT = (
 
 BLOCKED_DOMAINS = {
     "duckduckgo.com",
+    "bing.com",
+    "microsoft.com",
     "google.com",
     "youtube.com",
     "youtu.be",
@@ -40,6 +47,120 @@ BLOCKED_DOMAINS = {
     "pinterest.com",
     "linkedin.com",
     "reddit.com",
+    "wikipedia.org",
+    "zhihu.com",
+    "baidu.com",
+}
+
+GENERIC_PATH_SEGMENTS = {
+    "",
+    "en",
+    "zh",
+    "cn",
+    "de",
+    "ja",
+    "jp",
+    "vi",
+    "vn",
+    "us",
+    "uk",
+    "home",
+    "index",
+    "index.html",
+    "index.htm",
+    "index.php",
+    "about",
+    "contact",
+    "login",
+    "register",
+}
+
+# Country profiles for country-oriented search + proxy routing
+COUNTRY_PROFILES: dict[str, dict[str, str]] = {
+    "global": {
+        "ddg_kl": "wt-wt",
+        "serper_gl": "us",
+        "serper_hl": "en",
+        "bing_cc": "US",
+        "accept_lang": "en-US,en;q=0.9",
+        "used_prefix": "used",
+        "used_suffix": "for sale",
+        "part_suffix": "specifications",
+        "proxy_env": "PROXY_ALL",
+        "default_inquiry_lang": "en",
+    },
+    "cn": {
+        "ddg_kl": "cn-zh",
+        "serper_gl": "cn",
+        "serper_hl": "zh-cn",
+        "bing_cc": "CN",
+        "accept_lang": "zh-CN,zh;q=0.9,en;q=0.6",
+        "used_prefix": "二手",
+        "used_suffix": "出售 转让 价格",
+        "part_suffix": "规格 参数 报价",
+        "proxy_env": "PROXY_CN",
+        "default_inquiry_lang": "zh",
+    },
+    "eu": {
+        "ddg_kl": "de-de",
+        "serper_gl": "de",
+        "serper_hl": "en",
+        "bing_cc": "DE",
+        "accept_lang": "en-GB,de-DE;q=0.8,en;q=0.7",
+        "used_prefix": "used",
+        "used_suffix": "for sale Europe Germany",
+        "part_suffix": "specifications datasheet",
+        "proxy_env": "PROXY_EU",
+        "default_inquiry_lang": "en",
+    },
+    "jp": {
+        "ddg_kl": "jp-jp",
+        "serper_gl": "jp",
+        "serper_hl": "ja",
+        "bing_cc": "JP",
+        "accept_lang": "ja-JP,ja;q=0.9,en;q=0.6",
+        "used_prefix": "中古",
+        "used_suffix": "販売 価格 Japan",
+        "part_suffix": "仕様 価格",
+        "proxy_env": "PROXY_JP",
+        "default_inquiry_lang": "en",
+    },
+    "us": {
+        "ddg_kl": "us-en",
+        "serper_gl": "us",
+        "serper_hl": "en",
+        "bing_cc": "US",
+        "accept_lang": "en-US,en;q=0.9",
+        "used_prefix": "used",
+        "used_suffix": "for sale USA",
+        "part_suffix": "specifications price",
+        "proxy_env": "PROXY_US",
+        "default_inquiry_lang": "en",
+    },
+    "vn": {
+        "ddg_kl": "wt-wt",
+        "serper_gl": "vn",
+        "serper_hl": "vi",
+        "bing_cc": "VN",
+        "accept_lang": "vi-VN,vi;q=0.9,en;q=0.7",
+        "used_prefix": "bán máy cũ",
+        "used_suffix": "used Vietnam",
+        "part_suffix": "thông số giá",
+        "proxy_env": "PROXY_VN",
+        "default_inquiry_lang": "en",
+    },
+    "tw": {
+        "ddg_kl": "tw-tzh",
+        "serper_gl": "tw",
+        "serper_hl": "zh-tw",
+        "bing_cc": "TW",
+        "accept_lang": "zh-TW,zh;q=0.9,en;q=0.6",
+        "used_prefix": "二手 中古",
+        "used_suffix": "出售 台灣",
+        "part_suffix": "規格 價格",
+        "proxy_env": "PROXY_TW",
+        "default_inquiry_lang": "zh",
+    },
 }
 
 PART_SITE_FILTERS: dict[str, str] = {
@@ -58,10 +179,12 @@ PART_SITE_FILTERS: dict[str, str] = {
 
 MACHINE_SITE_FILTERS: dict[str, str] = {
     "all": "",
-    "machineseeker": "site:machineseeker.com",
+    "machineseeker": "site:machineseeker.com OR site:maschinensucher.de",
     "machinio": "site:machinio.com",
     "exapro": "site:exapro.com",
     "surplusrecord": "site:surplusrecord.com",
+    "presscity": "site:presscity.com",
+    "machinepoint": "site:machinepoint.com",
     "gallus": "site:gallus-group.com",
     "1688": "site:1688.com",
     "made_in_china": "site:made-in-china.com",
@@ -69,7 +192,7 @@ MACHINE_SITE_FILTERS: dict[str, str] = {
 }
 
 # ---------------------------------------------------------------------------
-# Specification extraction patterns
+# Specification & Contact extraction patterns
 # ---------------------------------------------------------------------------
 
 PART_SPEC_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -105,8 +228,13 @@ MACHINE_SPEC_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         "Year",
         re.compile(
             r"(?:year\s*of\s*(?:manufacture|construction)|manufacturing\s*year|production\s*year|year\s*built|"
-            r"built\s*in|baujahr|出厂年份|生产年份|年份|year)\s*[:：\-]?\s*" + _YEAR
-            + r"|\(" + _YEAR + r"\)|" + _YEAR + r"\s*年",
+            r"built\s*in|baujahr|出厂年份|生产年份|年份|year)\s*[:：\-]?\s*"
+            + _YEAR
+            + r"|\("
+            + _YEAR
+            + r"\)|"
+            + _YEAR
+            + r"\s*年",
             re.I,
         ),
     ),
@@ -128,7 +256,8 @@ MACHINE_SPEC_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "Drying System",
         re.compile(
-            r"\b(UV(?:[\s-]?LED|\s*(?:drying|curing|dryers?|lamps?))?|IR\s*drying|hot[\s-]air\s*drying)\b", re.I
+            r"\b(UV(?:[\s-]?LED|\s*(?:drying|curing|dryers?|lamps?))?|IR\s*drying|hot[\s-]air\s*drying)\b",
+            re.I,
         ),
     ),
     (
@@ -155,11 +284,18 @@ PRICE_PATTERN = re.compile(
 )
 CN_PRICE_PATTERN = re.compile(r"(\d+(?:\.\d+)?\s*万?\s*元)")
 PRICE_ON_REQUEST_PATTERN = re.compile(
-    r"(price\s+on\s+request|price\s+upon\s+request|request\s+(?:a\s+)?price|\bPOA\b|preis\s+auf\s+anfrage|价格面议|面议|电议)",
+    r"(price\s+on\s+request|price\s+upon\s+request|request\s+(?:a\s+)?price|\bPOA\b|preis\s+auf\s+anfrage|价格面议|面议|电议|询价)",
     re.I,
 )
 
-# Chinese / English requirement synonyms so Chinese input can still match English pages
+EMAIL_REGEX = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,10}\b")
+IGNORED_EMAIL_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".js", ".css")
+IGNORED_EMAIL_DOMAINS = {"example.com", "sentry.io", "wixpress.com", "schema.org", "w3.org", "yourdomain.com"}
+PHONE_REGEX = re.compile(r"(?:(?:\+|00)\d{1,3}[\s\-().]{0,2})(?:\d[\s\-().]{0,2}){7,13}\d")
+CN_MOBILE_REGEX = re.compile(r"(?:联系电话|电话|手机|Tel|Phone)[\s:：]*((?:\+?86[\s\-]?)?1[3-9]\d[\s\-]?\d{4}[\s\-]?\d{4})", re.I)
+WECHAT_REGEX = re.compile(r"(?:微信|微信号|WeChat|VX)[\s:：号码ID]*([A-Za-z0-9_\-]{5,24})", re.I)
+WHATSAPP_URL_REGEX = re.compile(r"(?:wa\.me/|api\.whatsapp\.com/send\?phone=)(\d{7,15})", re.I)
+
 REQUIREMENT_SYNONYMS: dict[str, list[str]] = {
     "不锈钢": ["stainless steel", "stainless"],
     "铝": ["aluminum", "aluminium"],
@@ -173,16 +309,18 @@ REQUIREMENT_SYNONYMS: dict[str, list[str]] = {
     "柔印": ["flexo", "flexographic"],
     "凸版": ["letterpress"],
     "伺服": ["servo"],
-    "二手": ["used", "second hand", "second-hand", "pre-owned"],
+    "二手": ["used", "second hand", "second-hand", "pre-owned", "中古"],
     "欧洲": ["europe", "germany", "italy", "spain", "france", "netherlands", "switzerland", "belgium", "uk"],
     "德国": ["germany", "deutschland"],
     "意大利": ["italy"],
     "瑞士": ["switzerland"],
+    "日本": ["japan"],
     "中国": ["china"],
+    "台湾": ["taiwan"],
     "越南": ["vietnam", "viet nam"],
     "die-cut": ["die cut", "diecut", "die-cutting", "模切"],
     "die cut": ["die-cut", "diecut", "die-cutting", "模切"],
-    "used": ["second hand", "second-hand", "pre-owned", "二手"],
+    "used": ["second hand", "second-hand", "pre-owned", "二手", "中古"],
 }
 
 _COLOUR_REQ = re.compile(r"^(\d{1,2})\s*-?\s*(?:colou?rs?|色组?|farben|print\s*units?)$", re.I)
@@ -213,7 +351,6 @@ def _first_group(match: re.Match[str]) -> str:
 
 
 def _normalize_units(text: str) -> str:
-    """Lowercase and normalize spacing between numbers and units ('20 mm' -> '20mm', '8-colour' -> '8colour')."""
     lowered = text.lower()
     lowered = re.sub(r"(\d)\s*-\s*([a-z%°\u4e00-\u9fff])", r"\1\2", lowered)
     lowered = re.sub(r"(\d)\s+([a-z%°\u4e00-\u9fff])", r"\1\2", lowered)
@@ -239,8 +376,118 @@ def _parse_requirements(requirements_text: str) -> list[str]:
     return cleaned
 
 
+def get_country_profile(country: str) -> dict[str, str]:
+    return COUNTRY_PROFILES.get(country, COUNTRY_PROFILES["global"])
+
+
+def get_proxy_for_country(country: str) -> str:
+    """Returns configured proxy URL for the target country, falling back to PROXY_ALL if set."""
+    profile = get_country_profile(country)
+    specific = os.environ.get(profile["proxy_env"], "").strip()
+    if specific:
+        return specific
+    return os.environ.get("PROXY_ALL", "").strip()
+
+
+def get_configured_capabilities() -> dict[str, Any]:
+    """Reports which optional integrations are active (without exposing secret values)."""
+    proxies_active = [
+        code for code, prof in COUNTRY_PROFILES.items() if code != "global" and os.environ.get(prof["proxy_env"], "").strip()
+    ]
+    return {
+        "serper_search": bool(os.environ.get("SERPER_API_KEY", "").strip()),
+        "smtp_email": bool(
+            os.environ.get("SMTP_HOST", "").strip()
+            and os.environ.get("SMTP_USER", "").strip()
+            and os.environ.get("SMTP_PASS", "").strip()
+        ),
+        "global_proxy": bool(os.environ.get("PROXY_ALL", "").strip()),
+        "country_proxies": proxies_active,
+        "gemini_ai": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Deep-link URL evaluation (prevents returning bare homepages!)
+# ---------------------------------------------------------------------------
+
+
+def is_generic_homepage(url: str) -> bool:
+    """True when a URL is just a website root homepage (e.g. https://www.exapro.com/ or /en/)."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+        segments = [seg.lower() for seg in parsed.path.split("/") if seg]
+        if not segments and not parsed.query:
+            return True
+        if len(segments) == 1 and segments[0] in GENERIC_PATH_SEGMENTS and not parsed.query:
+            return True
+        return False
+    except Exception:
+        return True
+
+
+def url_listing_depth_score(url: str, component: str = "") -> int:
+    """Scores how likely a URL is a specific product/machine listing page (0..30)."""
+    if is_generic_homepage(url):
+        return 0
+    try:
+        parsed = urllib.parse.urlparse(url)
+        path_lower = urllib.parse.unquote(parsed.path).lower()
+        full_lower = (path_lower + "?" + urllib.parse.unquote(parsed.query).lower()).strip("?")
+    except Exception:
+        return 5
+
+    score = 8
+    segments = [s for s in path_lower.split("/") if s]
+    if len(segments) >= 2:
+        score += 6
+    # Listing ID / product slug indicators
+    if re.search(r"(/i-\d+|/p-\d+|/item/|/product/|/products/|/listing/|/machine/|/machines/|/offer/|/detail/|\d{4,})", full_lower):
+        score += 10
+    if path_lower.endswith((".html", ".htm", ".shtml")):
+        score += 5
+    # Model name present right inside the URL
+    comp_tokens = [t for t in re.split(r"[\s\-_/]+", component.lower()) if len(t) >= 2]
+    if comp_tokens and sum(1 for t in comp_tokens if t in full_lower) >= min(2, len(comp_tokens)):
+        score += 8
+    # Penalize generic search/category index pages slightly vs direct item pages
+    if any(k in full_lower for k in ("/category/", "/categories/", "/tags/", "/blog/", "/news/")):
+        score -= 6
+    return max(1, min(score, 30))
+
+
+def build_direct_marketplace_links(component: str, search_type: str, country: str = "global") -> list[dict[str, str]]:
+    """Direct deep search links on major marketplaces so the user can jump straight to listings."""
+    q = urllib.parse.quote_plus(component.strip())
+    q_slug = urllib.parse.quote(re.sub(r"\s+", "_", component.strip()))
+    if search_type == "machines":
+        links = [
+            {"name": "Machineseeker", "url": f"https://www.machineseeker.com/s/?q={q}"},
+            {"name": "Exapro", "url": f"https://www.exapro.com/search/?q={q}"},
+            {"name": "Machinio", "url": f"https://www.machinio.com/?q={q}"},
+            {"name": "Made-in-China", "url": f"https://www.made-in-china.com/products-search/hot-china-products/{q_slug}.html"},
+            {"name": "1688 (中国)", "url": f"https://s.1688.com/selloffer/offer_search.htm?keywords={q}"},
+            {"name": "Alibaba", "url": f"https://www.alibaba.com/trade/search?SearchText=used+{q}"},
+        ]
+        if country == "cn":
+            links.sort(key=lambda x: 0 if ("1688" in x["name"] or "China" in x["name"]) else 1)
+        return links
+    return [
+        {"name": "MISUMI", "url": f"https://us.misumi-ec.com/vona2/result/?Keyword={q}"},
+        {"name": "McMaster-Carr", "url": f"https://www.mcmaster.com/products/?q={q}"},
+        {"name": "RS Components", "url": f"https://uk.rs-online.com/web/c/?searchTerm={q}"},
+        {"name": "DigiKey", "url": f"https://www.digikey.com/en/products/result?keywords={q}"},
+        {"name": "Made-in-China", "url": f"https://www.made-in-china.com/products-search/hot-china-products/{q_slug}.html"},
+        {"name": "1688 (中国)", "url": f"https://s.1688.com/selloffer/offer_search.htm?keywords={q}"},
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Requirement & Relevance scoring
+# ---------------------------------------------------------------------------
+
+
 def _expand_requirement(req: str) -> list[str]:
-    """Returns normalized alternative phrasings (incl. Chinese/English synonyms) for one requirement."""
     base = _normalize_units(req.strip())
     candidates = {base}
     colour = _COLOUR_REQ.match(req.strip())
@@ -280,7 +527,6 @@ def _evaluate_requirements(requirements: list[str], searchable_text: str) -> tup
 
 
 def _relevance(component: str, text: str) -> int:
-    """How strongly the page mentions the searched item itself (handles 'EM 280' vs 'EM280')."""
     norm = _normalize_units(text)
     comp_norm = _normalize_units(component)
     comp_squashed = _squash(comp_norm)
@@ -290,12 +536,12 @@ def _relevance(component: str, text: str) -> int:
     if not tokens:
         return 50
     hits = sum(1 for t in tokens if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", norm))
-    # Exact model name not found: cap so exact matches (e.g. "EM 280" vs "EM 410") rank first
     return int(round(hits / len(tokens) * 80))
 
 
-def _rank_score(match_score: int, relevance: int) -> int:
-    return int(round(match_score * 0.55 + relevance * 0.45))
+def _rank_score(match_score: int, relevance: int, depth_score: int = 15) -> int:
+    # Combines requirement match, model relevance, and deep-listing URL quality
+    return int(round(match_score * 0.48 + relevance * 0.40 + (depth_score / 30 * 100) * 0.12))
 
 
 # ---------------------------------------------------------------------------
@@ -304,8 +550,6 @@ def _rank_score(match_score: int, relevance: int) -> int:
 
 
 class _DDGResultParser(HTMLParser):
-    """Parses DuckDuckGo HTML search results (html.duckduckgo.com/html/)."""
-
     def __init__(self) -> None:
         super().__init__()
         self.results: list[dict[str, str]] = []
@@ -317,11 +561,11 @@ class _DDGResultParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = dict(attrs)
         cls = attr_map.get("class") or ""
-        if tag == "a" and "result__a" in cls:
+        if tag == "a" and ("result__a" in cls or "result-link" in cls):
             self._current = {"url": _unwrap_ddg_url(attr_map.get("href") or ""), "title": "", "snippet": ""}
             self._in_title_link = True
             self._buf = []
-        elif tag in ("a", "div", "span") and "result__snippet" in cls and self._current is not None:
+        elif tag in ("a", "div", "span", "td") and ("result__snippet" in cls or "result-snippet" in cls) and self._current is not None:
             self._in_snippet = True
             self._buf = []
 
@@ -331,13 +575,74 @@ class _DDGResultParser(HTMLParser):
             if self._current is not None:
                 self._current["title"] = _clean_text("".join(self._buf))
                 self.results.append(self._current)
-        elif self._in_snippet and tag in ("a", "div", "span"):
+        elif self._in_snippet and tag in ("a", "div", "span", "td"):
             self._in_snippet = False
             if self._current is not None and not self._current["snippet"]:
                 self._current["snippet"] = _clean_text("".join(self._buf))
 
     def handle_data(self, data: str) -> None:
         if self._in_title_link or self._in_snippet:
+            self._buf.append(data)
+
+
+class _BingResultParser(HTMLParser):
+    """Parses Bing standard HTML search results (<li class='b_algo'>) as a backup engine."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.results: list[dict[str, str]] = []
+        self._in_algo = False
+        self._algo_depth = 0
+        self._in_h2 = False
+        self._in_link = False
+        self._in_p = False
+        self._current: dict[str, str] | None = None
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        cls = attr_map.get("class") or ""
+        if tag == "li" and "b_algo" in cls.split():
+            self._in_algo = True
+            self._algo_depth = 1
+            self._current = None
+            return
+        if not self._in_algo:
+            return
+        if tag == "li":
+            self._algo_depth += 1
+        elif tag == "h2":
+            self._in_h2 = True
+        elif tag == "a" and self._in_h2 and self._current is None:
+            href = _unwrap_bing_url(attr_map.get("href") or "")
+            self._current = {"url": href, "title": "", "snippet": ""}
+            self._in_link = True
+            self._buf = []
+        elif tag == "p" and self._current is not None and not self._current["snippet"]:
+            self._in_p = True
+            self._buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self._in_algo:
+            return
+        if tag == "a" and self._in_link:
+            self._in_link = False
+            if self._current is not None:
+                self._current["title"] = _clean_text("".join(self._buf))
+                self.results.append(self._current)
+        elif tag == "h2":
+            self._in_h2 = False
+        elif tag == "p" and self._in_p:
+            self._in_p = False
+            if self._current is not None and not self._current["snippet"]:
+                self._current["snippet"] = _clean_text("".join(self._buf))
+        elif tag == "li":
+            self._algo_depth -= 1
+            if self._algo_depth <= 0:
+                self._in_algo = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_link or self._in_p:
             self._buf.append(data)
 
 
@@ -352,19 +657,42 @@ def _unwrap_ddg_url(href: str) -> str:
     return href
 
 
-class _PageScraperParser(HTMLParser):
-    """Extracts title, meta tags, JSON-LD, 2-column spec tables, definition lists, and visible text."""
+def _unwrap_bing_url(href: str) -> str:
+    parsed = urllib.parse.urlparse(href)
+    if "bing.com" in parsed.netloc and parsed.path.startswith("/ck/a"):
+        import base64
+
+        u_vals = urllib.parse.parse_qs(parsed.query).get("u")
+        if u_vals and u_vals[0].startswith("a1"):
+            raw = u_vals[0][2:]
+            pad = "=" * ((4 - len(raw) % 4) % 4)
+            try:
+                return base64.urlsafe_b64decode(raw + pad).decode("utf-8", errors="ignore")
+            except Exception:
+                return href
+    return href
+
+
+class PageScraperParser(HTMLParser):
+    """Extracts title, meta tags, JSON-LD, 2-col spec tables, visible text, and seller contact links."""
 
     SKIP_TAGS = {"script", "style", "noscript", "svg", "iframe", "template"}
 
-    def __init__(self) -> None:
+    def __init__(self, base_url: str = "") -> None:
         super().__init__()
+        self.base_url = base_url
         self.title = ""
         self.h1 = ""
+        self.canonical_url = ""
         self.meta: dict[str, str] = {}
         self.json_ld_blocks: list[str] = []
         self.table_specs: list[tuple[str, str]] = []
         self.text_chunks: list[str] = []
+        self.mailto_emails: list[str] = []
+        self.tel_numbers: list[str] = []
+        self.whatsapp_numbers: list[str] = []
+        self.contact_links: list[str] = []
+
         self._skip_depth = 0
         self._in_title = False
         self._in_h1 = False
@@ -394,11 +722,36 @@ class _PageScraperParser(HTMLParser):
             return
         if self._skip_depth > 0:
             return
+
         if tag == "meta":
             key = (attr_map.get("property") or attr_map.get("name") or "").lower()
             content = attr_map.get("content", "")
             if key and content and key not in self.meta:
                 self.meta[key] = _clean_text(content)
+        elif tag == "link":
+            rel = attr_map.get("rel", "").lower()
+            href = attr_map.get("href", "").strip()
+            if "canonical" in rel and href.startswith(("http://", "https://")) and not self.canonical_url:
+                self.canonical_url = href
+        elif tag == "a":
+            href = attr_map.get("href", "").strip()
+            low = href.lower()
+            if low.startswith("mailto:"):
+                addr = href[7:].split("?")[0].strip()
+                if addr and addr not in self.mailto_emails:
+                    self.mailto_emails.append(addr)
+            elif low.startswith("tel:"):
+                num = urllib.parse.unquote(href[4:]).strip()
+                if num and num not in self.tel_numbers:
+                    self.tel_numbers.append(num)
+            else:
+                wa = WHATSAPP_URL_REGEX.search(href)
+                if wa and wa.group(1) not in self.whatsapp_numbers:
+                    self.whatsapp_numbers.append(wa.group(1))
+                if any(k in low for k in ("contact", "inquiry", "inquire", "enquiry", "quote", "anfrage", "lianxi")):
+                    resolved = urllib.parse.urljoin(self.base_url, href) if self.base_url else href
+                    if resolved.startswith(("http://", "https://")) and len(self.contact_links) < 4:
+                        self.contact_links.append(resolved)
         elif tag == "title":
             self._in_title = True
         elif tag == "h1" and not self.h1:
@@ -468,7 +821,7 @@ class _PageScraperParser(HTMLParser):
             self._cell_buf.append(data)
         if self._in_dt or self._in_dd:
             self._dl_buf.append(data)
-        if self._text_len < 15000:
+        if self._text_len < 16000:
             stripped = data.strip()
             if stripped:
                 self.text_chunks.append(stripped)
@@ -476,15 +829,21 @@ class _PageScraperParser(HTMLParser):
 
 
 # ---------------------------------------------------------------------------
-# Network helpers
+# Network & Multi-Engine Search
 # ---------------------------------------------------------------------------
 
 
 class SearchBlockedError(Exception):
-    """Raised when the search engine refuses automated requests (rate limit / bot check)."""
+    """Raised when automated search engines refuse requests."""
 
 
-def _http_get(url: str, timeout: float = 7.0, max_bytes: int = 350_000, lang: str = "en-US,en;q=0.9") -> str:
+def http_get(
+    url: str,
+    timeout: float = 7.0,
+    max_bytes: int = 350_000,
+    lang: str = "en-US,en;q=0.9",
+    proxy_url: str = "",
+) -> str:
     req = urllib.request.Request(
         url,
         headers={
@@ -493,43 +852,183 @@ def _http_get(url: str, timeout: float = 7.0, max_bytes: int = 350_000, lang: st
             "Accept-Language": lang,
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
+    handlers: list[urllib.request.BaseHandler] = [urllib.request.HTTPSHandler(context=_ssl_context())]
+    if proxy_url:
+        handlers.insert(0, urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+    opener = urllib.request.build_opener(*handlers)
+    with opener.open(req, timeout=timeout) as resp:
         raw = resp.read(max_bytes)
         charset = resp.headers.get_content_charset() or "utf-8"
         return raw.decode(charset, errors="replace")
 
 
-def _search_duckduckgo(query: str, max_results: int, region: str = "global") -> list[dict[str, str]]:
-    params = {"q": query, "kl": "cn-zh" if region == "cn" else "wt-wt"}
-    url = f"https://html.duckduckgo.com/html/?{urllib.parse.urlencode(params)}"
-    lang = "zh-CN,zh;q=0.9,en;q=0.6" if region == "cn" else "en-US,en;q=0.9"
-    body = _http_get(url, timeout=8.0, max_bytes=400_000, lang=lang)
-    parser = _DDGResultParser()
-    parser.feed(body)
-
-    if not parser.results and "anomaly" in body.lower():
-        raise SearchBlockedError("Search engine is temporarily refusing automated requests")
-
-    cleaned: list[dict[str, str]] = []
+def _filter_search_items(raw_items: list[dict[str, str]], max_results: int, component: str = "") -> list[dict[str, str]]:
+    """Deduplicates URLs, drops blocked domains & bare homepages, and prioritizes deep listing URLs."""
+    candidates: list[tuple[int, int, dict[str, str]]] = []
     seen_urls: set[str] = set()
-    for item in parser.results:
-        link = item.get("url", "")
+    for idx, item in enumerate(raw_items):
+        link = (item.get("url") or "").strip()
         if not link.startswith(("http://", "https://")):
             continue
         domain = _extract_domain(link)
         if not domain or any(domain == b or domain.endswith("." + b) for b in BLOCKED_DOMAINS):
             continue
-        if link in seen_urls:
+        if is_generic_homepage(link):
             continue
-        seen_urls.add(link)
-        cleaned.append(item)
-        if len(cleaned) >= max_results:
+        norm_link = link.rstrip("/")
+        if norm_link in seen_urls:
+            continue
+        seen_urls.add(norm_link)
+        depth = url_listing_depth_score(link, component)
+        candidates.append((depth, -idx, item))
+
+    # Keep strong deep-link pages ahead of shallow category pages while preserving top search order
+    candidates.sort(key=lambda t: (1 if t[0] >= 14 else 0, t[1]), reverse=True)
+    return [item for _, _, item in candidates[:max_results]]
+
+
+def _search_serper(query: str, max_results: int, country: str) -> list[dict[str, str]]:
+    api_key = os.environ.get("SERPER_API_KEY", "").strip()
+    if not api_key:
+        return []
+    prof = get_country_profile(country)
+    payload = json.dumps(
+        {
+            "q": query,
+            "gl": prof["serper_gl"],
+            "hl": prof["serper_hl"],
+            "num": min(max_results + 6, 20),
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://google.serper.dev/search",
+        data=payload,
+        headers={"X-API-KEY": api_key, "Content-Type": "application/json", "User-Agent": USER_AGENT},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=8.0, context=_ssl_context()) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    items = [
+        {"url": r.get("link", ""), "title": r.get("title", ""), "snippet": r.get("snippet", "")}
+        for r in (data.get("organic") or [])
+    ]
+    return items
+
+
+def _search_duckduckgo(query: str, country: str, proxy_url: str = "") -> list[dict[str, str]]:
+    prof = get_country_profile(country)
+    params = {"q": query, "kl": prof["ddg_kl"]}
+    url = f"https://html.duckduckgo.com/html/?{urllib.parse.urlencode(params)}"
+    body = http_get(url, timeout=8.0, max_bytes=400_000, lang=prof["accept_lang"], proxy_url=proxy_url)
+    parser = _DDGResultParser()
+    parser.feed(body)
+    if not parser.results and "anomaly" in body.lower():
+        raise SearchBlockedError("DuckDuckGo rate-limited automated requests")
+    return parser.results
+
+
+def _search_bing(query: str, country: str, proxy_url: str = "") -> list[dict[str, str]]:
+    prof = get_country_profile(country)
+    params = {"q": query, "cc": prof["bing_cc"], "count": "15"}
+    url = f"https://www.bing.com/search?{urllib.parse.urlencode(params)}"
+    body = http_get(url, timeout=8.0, max_bytes=450_000, lang=prof["accept_lang"], proxy_url=proxy_url)
+    parser = _BingResultParser()
+    parser.feed(body)
+    return parser.results
+
+
+def _discover_links(query: str, max_results: int, country: str, component: str, proxy_url: str) -> tuple[list[dict[str, str]], str]:
+    """Tries Serper (Google API) -> DuckDuckGo -> Bing so cloud hosts like Render get real deep links."""
+    errors: list[str] = []
+
+    # 1. Serper.dev Google API (best reliability on Render if configured)
+    if os.environ.get("SERPER_API_KEY", "").strip():
+        try:
+            raw = _search_serper(query, max_results, country)
+            filtered = _filter_search_items(raw, max_results, component)
+            if filtered:
+                return filtered, "google_serper"
+        except Exception as exc:
+            errors.append(f"serper:{exc.__class__.__name__}")
+
+    # 2. DuckDuckGo HTML
+    ddg_blocked = False
+    try:
+        raw = _search_duckduckgo(query, country, proxy_url)
+        filtered = _filter_search_items(raw, max_results, component)
+        if filtered:
+            return filtered, "duckduckgo"
+    except SearchBlockedError:
+        ddg_blocked = True
+    except Exception as exc:
+        errors.append(f"ddg:{exc.__class__.__name__}")
+
+    # 3. Bing HTML fallback
+    try:
+        raw = _search_bing(query, country, proxy_url)
+        filtered = _filter_search_items(raw, max_results, component)
+        if filtered:
+            return filtered, "bing"
+    except Exception as exc:
+        errors.append(f"bing:{exc.__class__.__name__}")
+
+    if ddg_blocked:
+        raise SearchBlockedError("Search engines rate-limited requests")
+    if errors:
+        raise RuntimeError(", ".join(errors))
+    return [], "none"
+
+
+# ---------------------------------------------------------------------------
+# Seller Contact & Product Metadata Extraction
+# ---------------------------------------------------------------------------
+
+
+def extract_contacts_from_parsed(parser: PageScraperParser, visible_text: str, page_url: str) -> dict[str, Any]:
+    """Extracts seller email, phone, WhatsApp, WeChat, and contact link from a scraped listing."""
+    emails: list[str] = []
+    for candidate in [*parser.mailto_emails, *EMAIL_REGEX.findall(visible_text[:12000])]:
+        clean = candidate.strip().rstrip(".,;:").lower()
+        if any(clean.endswith(ext) for ext in IGNORED_EMAIL_SUFFIXES):
+            continue
+        dom = clean.split("@")[-1]
+        if dom in IGNORED_EMAIL_DOMAINS or "noreply" in clean or "no-reply" in clean:
+            continue
+        if clean not in emails:
+            emails.append(clean)
+        if len(emails) >= 3:
             break
-    return cleaned
+
+    phones: list[str] = []
+    for raw_phone in [*parser.tel_numbers, *CN_MOBILE_REGEX.findall(visible_text[:10000]), *PHONE_REGEX.findall(visible_text[:8000])]:
+        cleaned_p = re.sub(r"\s+", " ", raw_phone).strip()
+        digits = re.sub(r"\D", "", cleaned_p)
+        if 8 <= len(digits) <= 15 and not re.match(r"^(19|20)\d{6}$", digits):
+            if cleaned_p not in phones:
+                phones.append(cleaned_p)
+        if len(phones) >= 3:
+            break
+
+    whatsapp = parser.whatsapp_numbers[0] if parser.whatsapp_numbers else ""
+    if not whatsapp and "whatsapp" in visible_text.lower() and phones:
+        whatsapp = re.sub(r"\D", "", phones[0])
+
+    wechat = ""
+    wm = WECHAT_REGEX.search(visible_text[:10000])
+    if wm:
+        wechat = wm.group(1)
+
+    contact_url = parser.contact_links[0] if parser.contact_links else page_url
+    return {
+        "emails": emails,
+        "phones": phones,
+        "whatsapp": whatsapp,
+        "wechat": wechat,
+        "contact_url": contact_url,
+    }
 
 
 def _extract_json_ld_product(blocks: list[str]) -> dict[str, Any]:
-    """Extracts Product / Vehicle-like metadata from JSON-LD blocks."""
     found: dict[str, Any] = {}
 
     def walk(node: Any) -> None:
@@ -546,6 +1045,8 @@ def _extract_json_ld_product(blocks: list[str]) -> dict[str, Any]:
                 found["name"] = _clean_text(str(node["name"]))
             if node.get("description") and not found.get("description"):
                 found["description"] = _clean_text(str(node["description"]))
+            if isinstance(node.get("url"), str) and node["url"].startswith(("http://", "https://")) and not found.get("product_url"):
+                found["product_url"] = node["url"].strip()
             for key in ("sku", "mpn"):
                 if node.get(key) and not found.get(key):
                     found[key] = _clean_text(str(node[key]))
@@ -567,6 +1068,8 @@ def _extract_json_ld_product(blocks: list[str]) -> dict[str, Any]:
             offers = node.get("offers")
             offer = offers[0] if isinstance(offers, list) and offers else offers
             if isinstance(offer, dict):
+                if isinstance(offer.get("url"), str) and offer["url"].startswith(("http://", "https://")) and not found.get("product_url"):
+                    found["product_url"] = offer["url"].strip()
                 price = offer.get("price") or offer.get("lowPrice")
                 currency = offer.get("priceCurrency", "")
                 if price is not None and str(price).strip() and str(price) != "0":
@@ -600,7 +1103,6 @@ def _extract_json_ld_product(blocks: list[str]) -> dict[str, Any]:
 
 
 def _detect_price(text: str) -> tuple[str, str]:
-    """Returns (price, price_note). price_note is 'on_request' when the seller hides the price."""
     pm = PRICE_PATTERN.search(text)
     if pm:
         return _clean_text(pm.group(0)), ""
@@ -617,6 +1119,8 @@ def _scrape_single_result(
     requirements: list[str],
     component: str,
     search_type: str,
+    country: str,
+    proxy_url: str,
 ) -> dict[str, Any]:
     url = search_item["url"]
     domain = _extract_domain(url)
@@ -624,19 +1128,30 @@ def _scrape_single_result(
     fallback_snippet = search_item.get("snippet") or ""
     patterns = MACHINE_SPEC_PATTERNS if search_type == "machines" else PART_SPEC_PATTERNS
     max_specs = 14 if search_type == "machines" else 12
+    prof = get_country_profile(country)
 
     scrape_status = "scraped"
     title = fallback_title
     description = fallback_snippet
     specs: dict[str, str] = {}
     price, price_note, availability, brand, part_number, image_url = "", "", "", "", "", ""
+    contacts: dict[str, Any] = {"emails": [], "phones": [], "whatsapp": "", "wechat": "", "contact_url": url}
     full_text = f"{fallback_title} {fallback_snippet}"
 
     try:
-        body = _http_get(url, timeout=6.0, max_bytes=300_000)
-        parser = _PageScraperParser()
+        body = http_get(url, timeout=6.5, max_bytes=320_000, lang=prof["accept_lang"], proxy_url=proxy_url)
+        parser = PageScraperParser(base_url=url)
         parser.feed(body)
         ld = _extract_json_ld_product(parser.json_ld_blocks)
+
+        # Upgrade to a deeper product URL if JSON-LD or og:url points to the exact item page on the same domain
+        candidate_deep_url = ld.get("product_url") or parser.meta.get("og:url") or parser.canonical_url or ""
+        if (
+            candidate_deep_url.startswith(("http://", "https://"))
+            and _extract_domain(candidate_deep_url) == domain
+            and url_listing_depth_score(candidate_deep_url, component) > url_listing_depth_score(url, component)
+        ):
+            url = candidate_deep_url
 
         title = (
             ld.get("name")
@@ -669,6 +1184,7 @@ def _scrape_single_result(
                 specs[k] = v
 
         visible_text = " ".join(parser.text_chunks)
+        contacts = extract_contacts_from_parsed(parser, visible_text, url)
         full_text = (
             f"{title} {description} {fallback_snippet} "
             + " ".join(f"{k} {v}" for k, v in specs.items())
@@ -703,10 +1219,12 @@ def _scrape_single_result(
 
     matched, unconfirmed, match_score = _evaluate_requirements(requirements, full_text)
     relevance = _relevance(component, f"{title} {description} {fallback_title} {fallback_snippet} {full_text[:3000]}")
+    depth = url_listing_depth_score(url, component)
 
     return {
         "id": f"live-{abs(hash(url)) % 10_000_000}",
         "search_type": search_type,
+        "country": country,
         "title": title,
         "supplier": brand or domain,
         "domain": domain,
@@ -717,29 +1235,31 @@ def _scrape_single_result(
         "availability": availability or scrape_status,
         "image": image_url,
         "specs": specs,
+        "contacts": contacts,
         "matched_requirements": matched,
         "unconfirmed_requirements": unconfirmed,
         "match_score": match_score,
         "relevance": relevance,
-        "rank_score": _rank_score(match_score, relevance),
+        "rank_score": _rank_score(match_score, relevance, depth),
         "scrape_status": scrape_status,
         "is_sample": False,
     }
 
 
 # ---------------------------------------------------------------------------
-# Sample (demo) data — clearly flagged with is_sample=True in the UI
+# Sample (demo) data — uses direct marketplace search deep-links, NEVER bare homepages!
 # ---------------------------------------------------------------------------
 
 
-def _demo_parts_catalog() -> list[dict[str, Any]]:
+def _demo_parts_catalog(component: str = "") -> list[dict[str, Any]]:
+    q_6204 = urllib.parse.quote_plus(component or "6204-2RS bearing")
     return [
         {
             "id": "demo-6204-2rs-ss",
             "title": "6204-2RS Stainless Steel Deep Groove Ball Bearing (20x47x14 mm)",
             "supplier": "SKF",
             "domain": "skf.com",
-            "url": "https://www.skf.com/group/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings",
+            "url": "https://www.skf.com/group/search-results?q=W+6204-2RS1",
             "description": "Corrosion-resistant 440C stainless steel deep groove ball bearing with double rubber seals (2RS).",
             "price": "$14.80",
             "availability": "in_stock",
@@ -757,7 +1277,7 @@ def _demo_parts_catalog() -> list[dict[str, Any]]:
             "title": "NSK 6204ZZ Shielded Radial Ball Bearing — 20mm Bore, Chrome Steel",
             "supplier": "MISUMI",
             "domain": "us.misumi-ec.com",
-            "url": "https://us.misumi-ec.com/",
+            "url": f"https://us.misumi-ec.com/vona2/result/?Keyword={q_6204}",
             "description": "High-speed double metal-shielded 6204 bearing for motors, conveyors, and general machinery.",
             "price": "$8.45",
             "availability": "in_stock",
@@ -775,7 +1295,7 @@ def _demo_parts_catalog() -> list[dict[str, Any]]:
             "title": "NEMA 23 Bipolar Stepper Motor — 24V-48V, 2.8 Nm, 8mm Shaft",
             "supplier": "StepperOnline",
             "domain": "omc-stepperonline.com",
-            "url": "https://www.omc-stepperonline.com/",
+            "url": "https://www.omc-stepperonline.com/search?search=23HE45-4204S",
             "description": "High-torque 2-phase NEMA 23 stepper motor for CNC routers, feeders, and linear actuators.",
             "price": "$34.90",
             "availability": "in_stock",
@@ -793,7 +1313,7 @@ def _demo_parts_catalog() -> list[dict[str, Any]]:
             "title": "M12 Inductive Proximity Sensor — 24V DC, IP67 Waterproof, PNP NO",
             "supplier": "RS Components",
             "domain": "rs-online.com",
-            "url": "https://www.rs-online.com/",
+            "url": "https://uk.rs-online.com/web/c/?searchTerm=E2E-X4MD1",
             "description": "Flush-mount M12 stainless-steel proximity switch with 4 mm sensing distance, IP67.",
             "price": "$26.50",
             "availability": "in_stock",
@@ -811,7 +1331,7 @@ def _demo_parts_catalog() -> list[dict[str, Any]]:
             "title": "ISO 15552 Double-Acting Pneumatic Cylinder — 40mm Bore, 100mm Stroke",
             "supplier": "Festo",
             "domain": "festo.com",
-            "url": "https://www.festo.com/",
+            "url": "https://www.festo.com/us/en/search/?text=DSBC-40-100",
             "description": "Adjustable cushioning air cylinder with magnetic piston, anodized aluminum barrel.",
             "price": "$68.00",
             "availability": "in_stock",
@@ -826,14 +1346,16 @@ def _demo_parts_catalog() -> list[dict[str, Any]]:
     ]
 
 
-def _demo_machines_catalog() -> list[dict[str, Any]]:
+def _demo_machines_catalog(component: str = "") -> list[dict[str, Any]]:
+    q = urllib.parse.quote_plus(component.strip() or "Gallus EM 280")
+    q_slug = urllib.parse.quote(re.sub(r"\s+", "_", component.strip() or "Gallus EM 280"))
     return [
         {
             "id": "demo-em280-2004",
             "title": "Gallus EM 280 — 8-Colour UV Flexo Label Press (2004)",
             "supplier": "Machineseeker",
             "domain": "machineseeker.com",
-            "url": "https://www.machineseeker.com/",
+            "url": f"https://www.machineseeker.com/s/?q={q}",
             "description": "Narrow-web label press, 8 flexo print units with UV curing, 2 die-cut stations, cold foil. Under power, can be inspected.",
             "price": "€ 95,000",
             "availability": "demo",
@@ -852,7 +1374,7 @@ def _demo_machines_catalog() -> list[dict[str, Any]]:
             "title": "Gallus EM 280 — 6-Colour Flexo with Hot Foil & Die-Cut (1998)",
             "supplier": "Exapro",
             "domain": "exapro.com",
-            "url": "https://www.exapro.com/",
+            "url": f"https://www.exapro.com/search/?q={q}",
             "description": "Used Gallus EM 280 with 6 print units, hot foil unit, die-cutting station and matrix rewind. Price on request.",
             "price": "",
             "price_note": "on_request",
@@ -871,7 +1393,7 @@ def _demo_machines_catalog() -> list[dict[str, Any]]:
             "title": "Gallus EM 280 — 10-Colour with Rotary Screen Unit (2007)",
             "supplier": "Machinio",
             "domain": "machinio.com",
-            "url": "https://www.machinio.com/",
+            "url": f"https://www.machinio.com/?q={q}",
             "description": "10 print units including rotary screen, UV-LED retrofit, turret rewinder. Excellent condition, still in production.",
             "price": "US$ 165,000",
             "availability": "demo",
@@ -887,11 +1409,12 @@ def _demo_machines_catalog() -> list[dict[str, Any]]:
         {
             "id": "demo-em280-cn",
             "title": "二手 Gallus EM 280 8色 UV 标签印刷机 (2003)",
-            "supplier": "1688",
+            "supplier": "1688 / 中国二手设备",
             "domain": "1688.com",
-            "url": "https://www.1688.com/",
-            "description": "二手 Gallus EM280 8色柔版标签印刷机，UV 干燥，带模切，九成新，可上门看机。",
-            "price": "¥ 420,000",
+            "url": f"https://s.1688.com/selloffer/offer_search.htm?keywords={q}",
+            "description": "二手 Gallus EM280 8色柔版标签印刷机，UV 干燥，带模切，九成新，可上门看机。价格面议。",
+            "price": "",
+            "price_note": "on_request",
             "availability": "demo",
             "specs": {
                 "Year": "2003",
@@ -899,7 +1422,25 @@ def _demo_machines_catalog() -> list[dict[str, Any]]:
                 "Web Width": "280 mm",
                 "Drying System": "UV",
                 "Condition": "九成新",
-                "Location": "广东 东莞",
+                "Location": "中国 广东东莞",
+            },
+        },
+        {
+            "id": "demo-em280-mic",
+            "title": "Used / Refurbished Gallus EM 280 Flexo Label Printing Machine",
+            "supplier": "Made-in-China",
+            "domain": "made-in-china.com",
+            "url": f"https://www.made-in-china.com/products-search/hot-china-products/{q_slug}.html",
+            "description": "Pre-owned & refurbished narrow web label press listings from verified Chinese machinery dealers.",
+            "price": "US$ 58,000",
+            "availability": "demo",
+            "specs": {
+                "Year": "2005",
+                "Colours / Print Units": "8 colours",
+                "Web Width": "280 mm",
+                "Drying System": "UV",
+                "Condition": "Refurbished",
+                "Location": "China",
             },
         },
         {
@@ -907,7 +1448,7 @@ def _demo_machines_catalog() -> list[dict[str, Any]]:
             "title": "Gallus EM 410 — 8-Colour Narrow Web Press (2006)",
             "supplier": "Surplus Record",
             "domain": "surplusrecord.com",
-            "url": "https://www.surplusrecord.com/",
+            "url": "https://www.surplusrecord.com/search/?s=Gallus+EM+410",
             "description": "Wider sister model of the EM 280. 8 colours, UV, 2 die-cut stations, laminating unit.",
             "price": "US$ 120,000",
             "availability": "demo",
@@ -919,30 +1460,17 @@ def _demo_machines_catalog() -> list[dict[str, Any]]:
                 "Location": "USA",
             },
         },
-        {
-            "id": "demo-ecs340-2012",
-            "title": "Gallus ECS 340 — 8-Colour Servo Label Press (2012)",
-            "supplier": "Gallus Pre-owned",
-            "domain": "gallus-group.com",
-            "url": "https://www.gallus-group.com/",
-            "description": "Manufacturer-checked pre-owned press. Servo driven, 8 colours, UV, die-cutting. Price on request.",
-            "price": "",
-            "price_note": "on_request",
-            "availability": "demo",
-            "specs": {
-                "Year": "2012",
-                "Colours / Print Units": "8 colours",
-                "Web Width": "340 mm",
-                "Drying System": "UV curing",
-                "Condition": "Refurbished",
-                "Location": "Switzerland",
-            },
-        },
     ]
 
 
-def _run_demo_search(component: str, requirements: list[str], max_results: int, search_type: str) -> list[dict[str, Any]]:
-    catalog = _demo_machines_catalog() if search_type == "machines" else _demo_parts_catalog()
+def _run_demo_search(
+    component: str,
+    requirements: list[str],
+    max_results: int,
+    search_type: str,
+    country: str = "global",
+) -> list[dict[str, Any]]:
+    catalog = _demo_machines_catalog(component) if search_type == "machines" else _demo_parts_catalog(component)
     scored: list[dict[str, Any]] = []
     for item in catalog:
         searchable = (
@@ -951,10 +1479,13 @@ def _run_demo_search(component: str, requirements: list[str], max_results: int, 
         )
         matched, unconfirmed, req_score = _evaluate_requirements(requirements, searchable)
         relevance = _relevance(component, searchable)
+        country_bonus = 8 if (country == "cn" and ("1688" in item["domain"] or "china" in item["domain"])) else 0
         enriched = {
             "price_note": "",
             "image": "",
+            "contacts": {"emails": [], "phones": [], "whatsapp": "", "wechat": "", "contact_url": item["url"]},
             "search_type": search_type,
+            "country": country,
             "scrape_status": "demo",
             "is_sample": True,
             **item,
@@ -962,7 +1493,7 @@ def _run_demo_search(component: str, requirements: list[str], max_results: int, 
             "unconfirmed_requirements": unconfirmed,
             "match_score": req_score,
             "relevance": relevance,
-            "rank_score": _rank_score(req_score, relevance),
+            "rank_score": _rank_score(req_score, relevance, 20) + country_bonus,
         }
         scored.append(enriched)
     scored.sort(key=lambda r: r["rank_score"], reverse=True)
@@ -974,12 +1505,13 @@ def _run_demo_search(component: str, requirements: list[str], max_results: int, 
 # ---------------------------------------------------------------------------
 
 
-def _build_query(component: str, requirements: list[str], search_type: str, region: str, site_clause: str) -> str:
+def _build_query(component: str, requirements: list[str], search_type: str, country: str, site_clause: str) -> str:
+    prof = get_country_profile(country)
     parts: list[str] = []
     if search_type == "machines":
-        parts += (["二手", component, "出售"] if region == "cn" else ["used", component, "for sale"])
+        parts += [prof["used_prefix"], component, prof["used_suffix"]]
     else:
-        parts += [component, "规格 参数" if region == "cn" else "specifications"]
+        parts += [component, prof["part_suffix"]]
     if requirements:
         parts.append(" ".join(requirements[:4]))
     if site_clause:
@@ -995,25 +1527,34 @@ def search_and_scrape(
     mode: str = "live",
     search_type: str = "parts",
     region: str = "global",
+    country: str = "",
 ) -> dict[str, Any]:
-    """Searches the web for machine parts or used machines and scrapes each result page."""
+    """Searches the web for machine parts or used machines in the target country and scrapes deep listing pages."""
     started = time.perf_counter()
     component = component.strip()
     search_type = "machines" if search_type == "machines" else "parts"
-    region = "cn" if region == "cn" else "global"
+    target_country = (country or region or "global").lower()
+    if target_country not in COUNTRY_PROFILES:
+        target_country = "global"
     requirements = _parse_requirements(requirements_text)
     max_results = max(3, min(max_results, 15))
+    proxy_url = get_proxy_for_country(target_country)
+    direct_links = build_direct_marketplace_links(component, search_type, target_country)
 
     def demo_response(notice_code: str, detail: str = "") -> dict[str, Any]:
         return {
             "query": component,
             "requirements": requirements,
             "search_type": search_type,
+            "country": target_country,
+            "proxy_used": bool(proxy_url),
+            "engine_used": "sample",
+            "direct_marketplace_links": direct_links,
             "mode_used": "demo" if notice_code == "demo_mode" else "demo_fallback",
             "notice_code": notice_code,
             "notice_detail": detail,
             "elapsed_seconds": round(time.perf_counter() - started, 2),
-            "results": _run_demo_search(component, requirements, max_results, search_type),
+            "results": _run_demo_search(component, requirements, max_results, search_type, target_country),
         }
 
     if mode == "demo":
@@ -1021,18 +1562,19 @@ def search_and_scrape(
 
     filters = MACHINE_SITE_FILTERS if search_type == "machines" else PART_SITE_FILTERS
     site_clause = filters.get(supplier_filter, "")
-    full_query = _build_query(component, requirements, search_type, region, site_clause)
+    full_query = _build_query(component, requirements, search_type, target_country, site_clause)
 
     try:
-        raw_links = _search_duckduckgo(full_query, max_results, region)
+        raw_links, engine_used = _discover_links(full_query, max_results, target_country, component, proxy_url)
         if not raw_links and (site_clause or requirements):
-            raw_links = _search_duckduckgo(_build_query(component, [], search_type, region, ""), max_results, region)
+            broader = _build_query(component, [], search_type, target_country, "")
+            raw_links, engine_used = _discover_links(broader, max_results, target_country, component, proxy_url)
         if not raw_links:
-            raw_links = _search_duckduckgo(component, max_results, region)
+            raw_links, engine_used = _discover_links(component, max_results, target_country, component, proxy_url)
     except SearchBlockedError:
         return demo_response("fallback_blocked")
     except Exception as exc:
-        return demo_response("fallback_error", exc.__class__.__name__)
+        return demo_response("fallback_error", str(exc))
 
     if not raw_links:
         return demo_response("fallback_empty")
@@ -1040,7 +1582,7 @@ def search_and_scrape(
     results: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=min(6, len(raw_links))) as pool:
         futures = {
-            pool.submit(_scrape_single_result, item, requirements, component, search_type): idx
+            pool.submit(_scrape_single_result, item, requirements, component, search_type, target_country, proxy_url): idx
             for idx, item in enumerate(raw_links)
         }
         ordered: list[tuple[int, dict[str, Any]]] = []
@@ -1056,6 +1598,10 @@ def search_and_scrape(
         "query": component,
         "requirements": requirements,
         "search_type": search_type,
+        "country": target_country,
+        "proxy_used": bool(proxy_url),
+        "engine_used": engine_used,
+        "direct_marketplace_links": direct_links,
         "search_query_sent": full_query,
         "mode_used": "live",
         "notice_code": "",

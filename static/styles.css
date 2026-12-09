@@ -1028,7 +1028,271 @@ body.modal-open {
   overflow: hidden;
 }
 
+/* ==================== v3 COUNTRY PILLS & INQUIRY AGENT ==================== */
+.country-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.country-pill {
+  border: 2px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  padding: 9px 14px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: calc(15px * var(--font-scale));
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.country-pill:hover {
+  border-color: var(--border-strong);
+}
+
+.country-pill.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.direct-jump-bar {
+  padding: 14px 18px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #f8fbff;
+  border-color: #bfdbfe;
+}
+
+.jump-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #93c5fd;
+  color: var(--primary);
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.jump-link-chip:hover {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.btn-accent {
+  background: #0f766e;
+  color: #ffffff;
+  border-color: #0f766e;
+}
+
+.btn-accent:hover:not(:disabled) {
+  background: #115e59;
+}
+
+.btn-whatsapp {
+  background: #15803d;
+  color: #ffffff;
+}
+
+.btn-whatsapp:hover:not(:disabled) {
+  background: #166534;
+}
+
+.contact-pill {
+  background: #ecfeff;
+  color: #0e7490;
+  border: 1px solid #a5f3fc;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+}
+
+.modal-box-wide {
+  max-width: 820px;
+}
+
+.agent-sub {
+  margin: 4px 0 0;
+  font-size: calc(14px * var(--font-scale));
+}
+
+.agent-scan-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--primary-soft);
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  margin-bottom: 14px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.spinner-sm {
+  width: 20px;
+  height: 20px;
+  border-width: 3px;
+}
+
+.agent-contacts-box {
+  padding: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+
+.agent-hint {
+  margin: 8px 0;
+  font-size: calc(13.5px * var(--font-scale));
+}
+
+.agent-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.agent-field-row label {
+  font-weight: 700;
+  font-size: calc(14px * var(--font-scale));
+}
+
+.agent-field-row .text-input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.input-compact {
+  padding: 9px 12px;
+  border-width: 1px;
+  font-size: calc(15px * var(--font-scale));
+}
+
+.agent-config-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.agent-block-label,
+.agent-small-label {
+  display: block;
+  font-weight: 700;
+  font-size: calc(14px * var(--font-scale));
+  margin-bottom: 6px;
+}
+
+.topic-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: #ffffff;
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agent-buyer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.agent-extra-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.agent-extra-row .text-input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.agent-draft-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+}
+
+.agent-textarea {
+  resize: vertical;
+  min-height: 150px;
+  line-height: 1.45;
+  font-size: calc(14.5px * var(--font-scale));
+}
+
+.agent-footer {
+  justify-content: flex-start;
+}
+
+.inq-status-select {
+  width: auto;
+  padding: 8px 10px;
+  border-width: 1px;
+  font-weight: 700;
+}
+
+.inq-msg-preview {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  font-size: calc(13.5px * var(--font-scale));
+  color: var(--text-secondary);
+}
+
 /* ==================== PHONE LAYOUT ==================== */
+@media (max-width: 640px) {
+  .topbar-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .topbar-actions > button {
+    flex: 1 1 auto;
+  }
+
+  .country-pill {
+    padding: 8px 11px;
+    font-size: calc(14px * var(--font-scale));
+  }
+
+  .agent-footer {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==================== PHONE LAYOUT (BASE) ==================== */
 @media (max-width: 640px) {
   .container {
     padding: 0 12px;

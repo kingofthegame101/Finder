@@ -48,16 +48,20 @@ The folder is ready to deploy to a cloud host:
 - **Render.com** (free plan): push this folder to GitHub → Render → *New → Blueprint* → select the repo (uses `render.yaml`). Enter an `APP_ACCESS_CODE` when asked.
 - **Any Docker host** (Google Cloud Run, Fly.io, Railway, …): uses the included `Dockerfile`.
 
-### Settings (environment variables)
+### Settings (environment variables in Render → Environment)
 | Variable | Purpose |
 |---|---|
-| `APP_ACCESS_CODE` | Password required to open the site (any username + this password). Strongly recommended when public. |
-| `DATA_DIR` | Folder for `saved_components.json` (point to a persistent disk on cloud hosts so the saved list survives restarts). |
+| `APP_ACCESS_CODE` | Password required to open the site (any username + this password). |
+| `SERPER_API_KEY` | *(Optional, free 2,500 searches at serper.dev)* Enables real Google Search API so cloud servers like Render never get rate-limited and always return direct machine listing pages. |
+| `PROXY_CN`, `PROXY_EU`, `PROXY_JP`, `PROXY_US`, `PROXY_VN`, `PROXY_TW`, `PROXY_ALL` | *(Optional)* HTTP/HTTPS proxy URL (`http://user:pass@host:port`) for true country-IP routing when searching that country. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | *(Optional, e.g. `smtp.gmail.com` + `587` + Gmail address + Gmail App Password)* Allows the **Ask Price Agent** to auto-send inquiry emails directly from the website. |
+| `DATA_DIR` | Folder for `saved_components.json` and `inquiries.json`. |
 
 ## Project Files
-- `app.py` — FastAPI server (search API, saved list, CSV export, access-code protection)
-- `scraper.py` — web search + scraping for parts and used machines (standard library only)
-- `static/index.html`, `static/styles.css`, `static/app.js` — the mobile-friendly UI
+- `app.py` — FastAPI server (country search API, Ask Price Inquiry Agent API, saved list, inquiries tracker, CSV export)
+- `scraper.py` — country-oriented web search + deep-listing URL filtering + seller contact scraper
+- `inquiry_agent.py` — seller contact scanner, multilingual inquiry message drafter (EN / 中文 / Bilingual / DE+EN), and SMTP auto-emailer
+- `static/index.html`, `static/styles.css`, `static/app.js` — mobile-friendly UI with country selector, direct marketplace links, Ask Price modal, and Inquiries tab
 - `static/i18n.js` — English / Chinese translations
 - `start.bat`, `start_public.bat` — Windows launchers
 - `Dockerfile`, `render.yaml`, `requirements.txt` — deployment

@@ -2,5 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 saved_components.json
+inquiries.json
 *.bat
 .git/
