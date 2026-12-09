@@ -1,0 +1,16 @@
+# One-click deploy to Render.com (free plan available).
+# Steps: push this folder to GitHub -> Render dashboard -> New -> Blueprint -> pick the repo.
+# Render will ask you to type APP_ACCESS_CODE (the password your family uses to open the site).
+services:
+  - type: web
+    name: component-finder
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: APP_ACCESS_CODE
+        sync: false

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1d4ed8" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Component Finder" />
+  <title>Component Finder</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">⚙</div>
+        <div>
+          <h1 class="brand-title" data-i18n="appTitle">Component Finder</h1>
+          <p class="brand-subtitle" data-i18n="appSubtitle">Search machine parts &amp; used machines online</p>
+        </div>
+      </div>
+
+      <nav class="topbar-actions" aria-label="Main navigation">
+        <button id="tab-search" class="nav-btn active" type="button" data-i18n="navSearch">Search</button>
+        <button id="tab-saved" class="nav-btn" type="button">
+          <span data-i18n="navSaved">Saved List</span> <span id="saved-count-badge" class="count-badge">0</span>
+        </button>
+        <button id="btn-lang" class="lang-btn" type="button" aria-label="Switch language / 切换语言">中文</button>
+        <button id="btn-text-size" class="text-size-btn" type="button">A+</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- ==================== SEARCH VIEW ==================== -->
+    <section id="view-search">
+      <div class="search-panel card">
+        <!-- What are we searching for? -->
+        <div class="type-toggle" role="tablist" aria-label="Search type">
+          <button id="type-parts" type="button" class="type-btn active" role="tab" aria-selected="true">
+            <span class="type-icon" aria-hidden="true">🔩</span>
+            <span data-i18n="typeParts">Machine Parts</span>
+          </button>
+          <button id="type-machines" type="button" class="type-btn" role="tab" aria-selected="false">
+            <span class="type-icon" aria-hidden="true">🏭</span>
+            <span data-i18n="typeMachines">Used Machines</span>
+          </button>
+        </div>
+
+        <form id="search-form" novalidate>
+          <div class="form-grid">
+            <div class="field-group">
+              <label class="field-label" for="input-component">
+                <span class="step-num">1</span> <span id="label-what"></span>
+              </label>
+              <input id="input-component" type="text" class="text-input input-lg" autocomplete="off" enterkeyhint="search" required />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="input-requirements">
+                <span class="step-num">2</span> <span data-i18n="labelReq">Requirement details</span>
+                <span class="label-hint" data-i18n="reqHint">(optional, separate with commas)</span>
+              </label>
+              <input id="input-requirements" type="text" class="text-input" autocomplete="off" enterkeyhint="search" />
+              <div id="req-preview-chips" class="chip-row" aria-live="polite"></div>
+            </div>
+          </div>
+
+          <div class="action-bar">
+            <button id="btn-submit" type="submit" class="btn btn-primary btn-lg" data-i18n="btnSearch">Search Online</button>
+            <button id="btn-demo-quick" type="button" class="btn btn-secondary btn-lg" data-i18n="btnSample">Try Sample Data</button>
+            <button id="btn-clear" type="button" class="btn btn-ghost" data-i18n="btnClear">Clear</button>
+          </div>
+
+          <details class="more-options">
+            <summary data-i18n="moreOptions">More options</summary>
+            <div class="options-row">
+              <div class="option-item">
+                <label for="select-region" data-i18n="labelRegion">Search websites in:</label>
+                <select id="select-region" class="select-input">
+                  <option value="global" data-i18n="regionGlobal">English / Global</option>
+                  <option value="cn" data-i18n="regionCn">Chinese websites</option>
+                </select>
+              </div>
+              <div class="option-item">
+                <label for="select-supplier" data-i18n="labelSource">Website source:</label>
+                <select id="select-supplier" class="select-input"></select>
+              </div>
+              <div class="option-item">
+                <label for="select-count" data-i18n="labelCount">Results:</label>
+                <select id="select-count" class="select-input">
+                  <option value="6" data-i18n="count6">6 (faster)</option>
+                  <option value="8" selected data-i18n="count8">8</option>
+                  <option value="12" data-i18n="count12">12 (more)</option>
+                </select>
+              </div>
+              <div class="option-item">
+                <label for="select-mode" data-i18n="labelMode">Mode:</label>
+                <select id="select-mode" class="select-input">
+                  <option value="live" selected data-i18n="modeLive">Live web search</option>
+                  <option value="demo" data-i18n="modeDemo">Sample data (demo)</option>
+                </select>
+              </div>
+            </div>
+          </details>
+        </form>
+
+        <div class="examples-bar">
+          <span class="examples-label" data-i18n="examplesLabel">Quick examples:</span>
+          <div id="examples-list" class="recent-list"></div>
+        </div>
+
+        <div id="recent-searches-bar" class="recent-bar hidden">
+          <span class="examples-label" data-i18n="recentLabel">Recent searches:</span>
+          <div id="recent-searches-list" class="recent-list"></div>
+        </div>
+      </div>
+
+      <div id="loading-panel" class="loading-panel card hidden" role="status" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <div class="loading-text">
+          <strong id="loading-headline"></strong>
+          <p id="loading-subtext"></p>
+        </div>
+      </div>
+
+      <div id="notice-banner" class="notice-banner hidden" role="alert"></div>
+
+      <div id="results-section" class="hidden">
+        <div class="results-toolbar card">
+          <div class="results-summary">
+            <strong id="results-count-text"></strong>
+            <span id="results-meta-text" class="muted"></span>
+          </div>
+          <div class="results-controls">
+            <input id="input-filter-results" type="text" class="filter-input" data-i18n-placeholder="filterPlaceholder" aria-label="Filter" />
+            <select id="select-sort" class="select-input" aria-label="Sort">
+              <option value="match" data-i18n="sortMatch">Best match</option>
+              <option value="supplier" data-i18n="sortSupplier">Website (A–Z)</option>
+              <option value="specs" data-i18n="sortSpecs">Most details</option>
+            </select>
+            <div class="view-toggle" role="group">
+              <button id="btn-view-cards" type="button" class="toggle-btn active" data-i18n="viewCards">Cards</button>
+              <button id="btn-view-table" type="button" class="toggle-btn" data-i18n="viewTable">Table</button>
+            </div>
+            <button id="btn-export-results" type="button" class="btn btn-secondary" data-i18n="downloadCsv">Download CSV</button>
+          </div>
+        </div>
+        <div id="results-cards" class="results-grid"></div>
+        <div id="results-table-wrap" class="card table-wrap hidden"></div>
+      </div>
+
+      <div id="welcome-state" class="welcome-card card">
+        <h2 data-i18n="welcomeTitle">How this works — 3 easy steps</h2>
+        <div class="steps-grid">
+          <div class="step-box">
+            <div class="step-icon">1</div>
+            <h3 data-i18n="step1Title">Type what you need</h3>
+            <p data-i18n="step1Text">Choose Machine Parts or Used Machines, then type the name and any details (size, colours, year...).</p>
+          </div>
+          <div class="step-box">
+            <div class="step-icon">2</div>
+            <h3 data-i18n="step2Title">We search the web for you</h3>
+            <p data-i18n="step2Text">The website visits supplier and used-machine sites and pulls out prices, years, and specifications.</p>
+          </div>
+          <div class="step-box">
+            <div class="step-icon">3</div>
+            <h3 data-i18n="step3Title">Save &amp; share</h3>
+            <p data-i18n="step3Text">Save good results with notes, then copy into Google Sheets or download a CSV file.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SAVED LIST VIEW ==================== -->
+    <section id="view-saved" class="hidden">
+      <div class="card saved-header">
+        <div>
+          <h2 data-i18n="savedTitle">Saved List</h2>
+          <p class="muted" data-i18n="savedDesc">Items you saved. Add notes, or copy everything into Google Sheets.</p>
+        </div>
+        <div class="saved-actions">
+          <button id="btn-copy-sheets" type="button" class="btn btn-primary" data-i18n="copySheets">Copy for Google Sheets</button>
+          <button id="btn-download-saved-csv" type="button" class="btn btn-secondary" data-i18n="downloadCsv">Download CSV</button>
+        </div>
+      </div>
+
+      <div id="saved-empty" class="card empty-saved hidden">
+        <h3 data-i18n="savedEmptyTitle">Nothing saved yet</h3>
+        <p class="muted" data-i18n="savedEmptyText">Search for something and tap "+ Save" on a result to keep it here.</p>
+        <button id="btn-go-search" type="button" class="btn btn-primary" data-i18n="goSearch">Go to Search</button>
+      </div>
+
+      <div id="saved-list" class="saved-list"></div>
+    </section>
+  </main>
+
+  <!-- ==================== DETAIL MODAL ==================== -->
+  <div id="detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <span id="modal-supplier" class="supplier-pill"></span>
+          <span id="modal-sample" class="sample-pill hidden" data-i18n="sampleBadge">Sample</span>
+          <h2 id="modal-title"></h2>
+        </div>
+        <button id="modal-close" type="button" class="btn btn-ghost modal-close-btn" data-i18n="close">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-price-row">
+          <div>
+            <span class="muted" data-i18n="priceLabel">Price:</span>
+            <strong id="modal-price" class="price-text"></strong>
+          </div>
+          <span id="modal-availability" class="status-tag"></span>
+        </div>
+        <p id="modal-description" class="modal-desc"></p>
+        <div id="modal-reqs-block" class="modal-section hidden">
+          <h3 data-i18n="reqCheck">Requirement check</h3>
+          <div id="modal-reqs-list" class="chip-row"></div>
+        </div>
+        <div class="modal-section">
+          <h3 data-i18n="specsTitle">Details found</h3>
+          <table class="spec-table"><tbody id="modal-specs-tbody"></tbody></table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="modal-btn-save" type="button" class="btn btn-secondary"></button>
+        <button id="modal-btn-copy" type="button" class="btn btn-secondary" data-i18n="copySpecs">Copy details</button>
+        <a id="modal-btn-translate" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary hidden" data-i18n="openTranslated">中文翻译打开 ↗</a>
+        <a id="modal-btn-open" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-i18n="openWebsite">Open Website ↗</a>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/i18n.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
